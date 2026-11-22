@@ -9,6 +9,7 @@ import { isAdminUser } from '@/lib/admin-identity'
 import { AccountDeletionPanel } from '@/components/AccountDeletionPanel'
 import { getDashboardData } from '@/lib/dashboard-data'
 import { inquiryPostId } from '@/lib/inquiry-links'
+import { SeasonalAnimation } from '@/components/SeasonalAnimation'
 
 export const metadata: Metadata = {
   title: 'Dashboard',
@@ -69,21 +70,24 @@ export default async function DashboardPage({
     resolvedSearchParams['calendar_permission'] === 'required'
 
   return (
-    <DashboardClient
-      isAdmin={isAdminUser(user, getAdminEmail())}
-      initialInquiryId={inquiryPostId(resolvedSearchParams.inquiry)}
-      userEmail={user.email ?? ''}
-      userId={user.id}
-      userName={userName}
-      userAvatarUrl={userAvatarUrl}
-      initialJobs={jobs ?? []}
-      unreadReplies={unreadReplies}
-      calendarScopeMissing={calendarScopeMissing}
-      calendarPermissionRequired={calendarPermissionRequired}
-      isSupporter={Boolean(supporterSince)}
-      showSupportPrompt={isSupportMilestone && supportCooldownExpired}
-      successfulJobCount={completedCount}
-      supportJobId={completedJobs?.[0]?.id}
-    />
+    <>
+      <DashboardClient
+        isAdmin={isAdminUser(user, getAdminEmail())}
+        initialInquiryId={inquiryPostId(resolvedSearchParams.inquiry)}
+        userEmail={user.email ?? ''}
+        userId={user.id}
+        userName={userName}
+        userAvatarUrl={userAvatarUrl}
+        initialJobs={jobs ?? []}
+        unreadReplies={unreadReplies}
+        calendarScopeMissing={calendarScopeMissing}
+        calendarPermissionRequired={calendarPermissionRequired}
+        isSupporter={Boolean(supporterSince)}
+        showSupportPrompt={isSupportMilestone && supportCooldownExpired}
+        successfulJobCount={completedCount}
+        supportJobId={completedJobs?.[0]?.id}
+      />
+      <SeasonalAnimation />
+    </>
   )
 }

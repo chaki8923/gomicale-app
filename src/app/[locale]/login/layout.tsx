@@ -1,4 +1,5 @@
 import type { Metadata } from 'next'
+import { SeasonalAnimation } from '@/components/SeasonalAnimation'
 
 export const metadata: Metadata = {
   title: 'Login',
@@ -13,5 +14,10 @@ export default function LoginLayout({
 }: {
   children: React.ReactNode
 }) {
-  return <>{children}</>
+  return (
+    <>
+      {children}
+      <SeasonalAnimation />
+    </>
+  )
 }

@@ -6,6 +6,7 @@ import { LandingPage } from '@/components/LandingPage'
 import { LandingPageStaticContent } from '@/components/LandingPageStaticContent'
 import { JsonLd } from '@/components/JsonLd'
 import { AccountDeletedNotice } from '@/components/AccountDeletedNotice'
+import { SeasonalAnimation } from '@/components/SeasonalAnimation'
 
 export const revalidate = 3600
 export function generateStaticParams() { return [{locale:'ja'},{locale:'en'}] }
@@ -112,6 +113,7 @@ export default async function RootPage({
       <JsonLd data={organizationJsonLd} />
       <LandingPage />
       <LandingPageStaticContent blogPosts={blogPosts} />
+      <SeasonalAnimation />
     </>
   )
 }
