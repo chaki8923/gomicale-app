@@ -25,10 +25,7 @@ const sharedMetadata: Partial<Metadata> = {
     title: 'GomiCale',
   },
   icons: {
-    icon: [
-      { url: '/icon.png', sizes: '144x144', type: 'image/png' },
-      { url: '/favicon.ico', sizes: '48x48', type: 'image/x-icon' },
-    ],
+    icon: { url: '/favicon.ico', sizes: '16x16 32x32 48x48', type: 'image/x-icon' },
     apple: [
       { url: '/icon-180.png', sizes: '180x180', type: 'image/png' },
       { url: '/icon-192.png', sizes: '192x192', type: 'image/png' },
