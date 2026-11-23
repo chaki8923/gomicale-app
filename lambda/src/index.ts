@@ -11,7 +11,7 @@ import { Resend } from 'resend'
 import type { LambdaPayload, CalendarEvent } from './types'
 import { createPdfParser } from './parsers/factory'
 import { parseManualGarbageInstruction } from './parsers/gemini'
-import { NotACalendarError } from './parsers/base'
+import { GeminiParseError, NotACalendarError } from './parsers/base'
 import {
   refreshAccessToken,
   batchInsertGarbageEvents,
@@ -52,10 +52,17 @@ function diagnosticMessage(error: unknown): string {
   return String(error)
 }
 
+function logJobId(value: unknown): string | undefined {
+  return typeof value === 'string' && /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(value)
+    ? value
+    : undefined
+}
+
 function workerErrorCode(error: unknown, detail: string): JobErrorCode {
   if (error instanceof JobFailure || error instanceof CalendarIntegrationError) return error.code
   if (error instanceof GoogleAccessError) return parseJobErrorCode(error.code) ?? 'UNKNOWN'
   if (error instanceof NotACalendarError) return 'NOT_A_CALENDAR'
+  if (error instanceof GeminiParseError) return 'GEMINI_PARSE_ERROR'
   if (/503 Service Unavailable|high demand|fetch failed/i.test(detail)) return 'GEMINI_TEMPORARY'
   if ((error instanceof SyntaxError && detail.includes('JSON at position')) || detail.startsWith('Gemini returned unexpected format:')) {
     return 'GEMINI_PARSE_ERROR'
@@ -79,8 +86,8 @@ async function isLineLinked(userId: string): Promise<boolean> {
       .eq('user_id', userId)
       .maybeSingle()
     return !!lineLink
-  } catch (err) {
-    console.warn('[isLineLinked] error, assuming not linked:', err)
+  } catch {
+    console.warn('[line] link lookup failed')
     return false
   }
 }
@@ -104,12 +111,12 @@ async function issueLineLinkCode(userId: string): Promise<string | null> {
       .single()
 
     if (error || !data) {
-      console.warn('[issueLineLinkCode] insert failed:', error?.message)
+      console.warn('[line] code issuance failed')
       return null
     }
     return data.code
-  } catch (err) {
-    console.warn('[issueLineLinkCode] error:', err)
+  } catch {
+    console.warn('[line] code issuance failed')
     return null
   }
 }
@@ -195,11 +202,7 @@ async function sendCompletionEmail(
       </div>
     `,
   })
-  if (error) {
-    console.warn('[email] send error:', error)
-  } else {
-    console.info('[email] completion email sent to', toEmail)
-  }
+  if (error) console.warn('[email] completion delivery rejected')
 }
 
 async function sendErrorEmail(
@@ -231,11 +234,7 @@ async function sendErrorEmail(
       </div>
     `,
   })
-  if (error) {
-    console.warn('[email] send error:', error)
-  } else {
-    console.info('[email] error email sent to', toEmail)
-  }
+  if (error) console.warn('[email] failure notification rejected')
 }
 
 // JST 基準・4月開始の年度範囲を返す
@@ -359,12 +358,12 @@ async function registerImport(event: LambdaPayload, context?: { getRemainingTime
         if (user?.email && await isAccountActive(supabase,event.userId)) await sendErrorEmail(user.email,code,review.language)
       } catch { console.warn('[register] error notification failed') }
     }
-    console.error('[register] failed', event.jobId, message)
+    console.error('[register] failed', { jobId: logJobId(event.jobId), code })
   }
 }
 
-export const handler = async (event: LambdaPayload, context?: { getRemainingTimeInMillis(): number }): Promise<unknown> => {
-  if (event.action === 'health') return { protocol: 'calendar-review-v1', revision: 7, readyEmailConfigured: !!process.env.RESEND_API_KEY, testSender: /@resend\.dev/i.test(process.env.APP_FROM_EMAIL ?? '') }
+async function runJob(event: LambdaPayload, context?: { getRemainingTimeInMillis(): number }): Promise<unknown> {
+  if (event.action === 'health') return { protocol: 'calendar-review-v1', revision: 8, readyEmailConfigured: !!process.env.RESEND_API_KEY, testSender: /@resend\.dev/i.test(process.env.APP_FROM_EMAIL ?? '') }
   if (!await isAccountActive(supabase,event.userId)) return
   if (event.action === 'register') return registerImport(event, context)
   if (event.action === 'analyze') {
@@ -396,7 +395,7 @@ export const handler = async (event: LambdaPayload, context?: { getRemainingTime
     if (!isOwnedJobObjectKey(userId, r2ObjectKey, inputMode)) {
       throw new JobFailure('UPLOAD_FAILED', 'Job object key is invalid')
     }
-    console.info('[handler] start', { jobId, userId, r2ObjectKey, language, eventTime, timezone, inputMode })
+    console.info('[analysis] started', { jobId: logJobId(jobId) })
 
     let events: CalendarEvent[]
     let pdfTitle: string | undefined
@@ -417,7 +416,6 @@ export const handler = async (event: LambdaPayload, context?: { getRemainingTime
           language,
         }))
         .digest('hex')
-      console.info('[handler] manual hash:', pdfHash)
 
       const cacheKey = `${pdfHash}_${language}_colors_v1`
       const { data: cached } = await supabase
@@ -427,7 +425,6 @@ export const handler = async (event: LambdaPayload, context?: { getRemainingTime
         .maybeSingle()
 
       if (cached) {
-        console.info('[handler] manual cache hit, skip parsing')
         const parsedData = cached.extracted_json as { title?: string, events: CalendarEvent[], parserMode?: string, typeColors?: Record<string, string> }
         typeColors = parsedData.typeColors ?? {}
         events = parsedData.events || []
@@ -444,7 +441,6 @@ export const handler = async (event: LambdaPayload, context?: { getRemainingTime
         events = parseResult.events
         pdfTitle = parseResult.title
         resolvedParserMode = 'garbage'
-        console.info('[handler] manual parsed events count:', events.length, 'title:', pdfTitle)
 
         await supabase.from('parsed_pdfs').upsert({
           pdf_hash: cacheKey,
@@ -470,11 +466,9 @@ export const handler = async (event: LambdaPayload, context?: { getRemainingTime
 
       // アップロードされたファイルの MIME タイプを判定（PDF / 画像）
       const mimeType = resolveMimeType(r2ObjectKey, s3Response.ContentType)
-      console.info('[handler] mimeType:', mimeType)
 
       // ── 2. ファイルハッシュ計算 ────────────────────────────────────
       pdfHash = createHash('sha256').update(pdfBuffer).digest('hex')
-      console.info('[handler] pdfHash:', pdfHash)
 
       // ── 3. キャッシュチェック（再解析防止） ──────────────────────
       // 言語ごと・年度ごとに結果が異なるため、キーに language と fiscalYearStart を含める
@@ -488,7 +482,6 @@ export const handler = async (event: LambdaPayload, context?: { getRemainingTime
         .maybeSingle()
 
       if (cached) {
-        console.info('[handler] cache hit, skip parsing')
         const parsedData = cached.extracted_json as { title?: string, events: CalendarEvent[], parserMode?: string, typeColors?: Record<string, string> }
         if (Array.isArray(parsedData)) {
           // 古いキャッシュフォーマットへの後方互換（ゴミカレ既定）
@@ -510,7 +503,6 @@ export const handler = async (event: LambdaPayload, context?: { getRemainingTime
         events = parseResult.events
         pdfTitle = parseResult.title
         resolvedParserMode = parseResult.parserMode ?? 'garbage'
-        console.info('[handler] parsed events count:', events.length, 'title:', pdfTitle, 'mode:', resolvedParserMode)
 
         // 解析結果をキャッシュに保存（判定モードも含める）
         await supabase.from('parsed_pdfs').upsert({
@@ -520,6 +512,7 @@ export const handler = async (event: LambdaPayload, context?: { getRemainingTime
       }
     }
 
+    console.info('[analysis] parsed', { jobId: logJobId(jobId), eventCount: events.length })
     if (event.action === 'analyze') {
       const sourceEvents = createSourceEvents(events, typeColors)
       if (!sourceEvents.length) {
@@ -546,7 +539,7 @@ export const handler = async (event: LambdaPayload, context?: { getRemainingTime
       eventTime,
       timezone,
     )
-    console.info('[handler] calendar insert result:', { inserted, skipped })
+    console.info('[register] calendar result', { jobId: logJobId(jobId), inserted, skipped })
 
     // ── 8. ジョブを completed に更新（判定されたカレンダー種別も保存）──
     const { error: completionError } = await supabase.from('jobs').update({
@@ -563,7 +556,6 @@ export const handler = async (event: LambdaPayload, context?: { getRemainingTime
 
     if (completionError) throw completionError
     await removeUploadedSource(userId, r2ObjectKey)
-    console.info('[handler] done', jobId)
 
     // ── 9. 完了通知メール送信（失敗してもジョブは成功扱い）──────
     try {
@@ -579,14 +571,14 @@ export const handler = async (event: LambdaPayload, context?: { getRemainingTime
         }
         await sendCompletionEmail(authUser.email, inserted, skipped, lineLinkCode)
       }
-    } catch (emailErr) {
-      console.warn('[handler] email notification failed:', emailErr)
+    } catch {
+      console.warn('[email] completion delivery failed', { jobId: logJobId(jobId) })
     }
   } catch (err) {
     if (err instanceof ImportFollowupError) throw err // Retry follow-up without repeating analysis.
     const message = diagnosticMessage(err)
     const errorCode = workerErrorCode(err, message)
-    console.error('[handler] error:', message, err)
+    console.error('[analysis] failed', { jobId: logJobId(jobId), code: errorCode })
 
     if (event.action === 'analyze') {
       const { data: failed } = await supabase.from('calendar_imports').update({ state: 'error', error: errorCode })
@@ -609,8 +601,19 @@ export const handler = async (event: LambdaPayload, context?: { getRemainingTime
       if (authUser?.email && await isAccountActive(supabase,userId)) {
         await sendErrorEmail(authUser.email, errorCode, language)
       }
-    } catch (emailErr) {
-      console.warn('[handler] error email notification failed:', emailErr)
+    } catch {
+      console.warn('[email] failure notification failed', { jobId: logJobId(jobId) })
     }
+  }
+}
+
+export async function handler(event: LambdaPayload, context?: { getRemainingTimeInMillis(): number }): Promise<unknown> {
+  try {
+    return await runJob(event, context)
+  } catch (error) {
+    // Lambda logs uncaught exceptions. Keep retries without exposing provider errors.
+    if (error instanceof ImportFollowupError) throw error
+    console.error('[worker] retry required', { jobId: logJobId(event?.jobId), code: 'WORKER_RETRY_REQUIRED' })
+    throw new Error('WORKER_RETRY_REQUIRED')
   }
 }

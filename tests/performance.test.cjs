@@ -24,6 +24,7 @@ Module._load=function(name,parent,...args){
 const {middleware}=require('../src/middleware.ts')
 const {getDashboardData}=require('../src/lib/dashboard-data.ts')
 const {inquiryLoginReturn}=require('../src/lib/inquiry-links.ts')
+const {cachePublicPage,isPrivateRequest,isPublicPageRequest,pwaCachePrefix,removeLegacyPwaCaches}=require('../shared/pwa-cache.ts')
 const req=(path,cookie)=>new NextRequest('https://gomicale.jp'+path,{headers:cookie?{cookie}:{}})
 const setup=()=>fixture={calls:0,user:null,error:null,refresh:false}
 
@@ -99,4 +100,38 @@ test('dashboard reads run concurrently and all queries retain the verified user 
 test('account status failures stay closed despite parallel loading',async()=>{
  const db={from:table=>({select(){return this},eq(){return this},gt(){return this},gte(){return this},order(){return this},limit(){return this},maybeSingle(){return this},then(yes,no){return Promise.resolve({data:null,error:table==='account_deletion_requests'?{message:'Unavailable'}:null}).then(yes,no)}})}
  await assert.rejects(()=>getDashboardData(db,db,'alice'),/Account status unavailable/)
+})
+
+test('PWA page caching accepts only public same-origin HTML navigation', async () => {
+ const request=(path,sameOrigin=true,mode='navigate')=>({url:new URL(path,'https://gomicale.jp'),sameOrigin,request:{mode}})
+ assert.equal(isPublicPageRequest(request('/ja/privacy')),true)
+ assert.equal(isPublicPageRequest(request('/en/faq')),true)
+ for(const path of ['/ja','/ja?inquiry=test','/ja/privacy?_rsc=test','/ja/dashboard','/en/jobs/test/review','/api/account/deletion','/api/streak','/api/line-link','/_next/image?url=test']){
+  assert.equal(isPublicPageRequest(request(path)),false,path)
+ }
+ assert.equal(isPublicPageRequest(request('https://other.example/ja/privacy',false)),false)
+ assert.equal(isPublicPageRequest(request('/ja/privacy',true,'cors')),false)
+ assert.equal(isPrivateRequest(request('/api/account/deletion')),true)
+ assert.equal(isPrivateRequest(request('/ja/dashboard')),true)
+ assert.equal(isPrivateRequest(request('https://project.supabase.co/rest/v1/inquiry_reply_reads',false)),true)
+ assert.equal(isPrivateRequest(request('https://project.supabase.co/auth/v1/user',false)),true)
+ const htmlHeaders={'content-type':'text/html; charset=utf-8'}
+ const publicPage=new Response('FAQ',{headers:{...htmlHeaders,'cache-control':'public, max-age=600'}})
+ assert.equal(await cachePublicPage({response:publicPage}),publicPage)
+ for(const cacheControl of ['private','no-store','max-age=300, PRIVATE']){
+  assert.equal(await cachePublicPage({response:new Response('data',{headers:{...htmlHeaders,'cache-control':cacheControl}})}),null)
+ }
+ assert.equal(await cachePublicPage({response:new Response('{}',{headers:{'content-type':'application/json'}})}),null)
+ assert.equal(await cachePublicPage({response:Response.redirect('https://gomicale.jp/ja/dashboard')}),null)
+ const followed=new Response('Redirected',{headers:htmlHeaders})
+ Object.defineProperty(followed,'redirected',{value:true})
+ assert.equal(await cachePublicPage({response:followed}),null)
+})
+
+test('PWA activation deletes old API, page, and precache stores',async()=>{
+ const legacy=['apis','cross-origin','start-url','pages-rsc','workbox-precache-v2-https://gomicale.jp/']
+ const current=[`${pwaCachePrefix}-precache-v2-https://gomicale.jp/`,`${pwaCachePrefix}-pages`]
+ const deleted=[]
+ await removeLegacyPwaCaches({keys:async()=>[...legacy,...current],delete:async name=>deleted.push(name)})
+ assert.deepEqual(deleted,legacy)
 })

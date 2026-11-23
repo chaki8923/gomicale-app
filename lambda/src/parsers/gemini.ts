@@ -4,7 +4,7 @@ import {
   HarmBlockThreshold,
 } from '@google/generative-ai'
 import type { PdfParser } from './base'
-import { NotACalendarError } from './base'
+import { GeminiParseError, NotACalendarError } from './base'
 import { normalizeColor } from '../../../shared/calendar-import'
 import type { CalendarEvent, Language, ParseResult } from '../types'
 
@@ -284,16 +284,10 @@ COLOR EXTRACTION: Also return a top-level "typeColors" object mapping exact even
     },
   ])
 
-  const candidate = result.response.candidates?.[0]
-  const finishReason = candidate?.finishReason
   const text = result.response.text().trim()
-  console.info('[gemini] finishReason=%s responseChars=%d usage=%o',
-    finishReason, text.length, result.response.usageMetadata)
 
   const match = text.match(/\{[\s\S]*\}/)
-  if (!match) {
-    throw new Error(`Gemini returned unexpected format: ${text.slice(0, 200)}`)
-  }
+  if (!match) throw new GeminiParseError()
 
   let raw: {
     typeColors?: Record<string, unknown>
@@ -305,13 +299,12 @@ COLOR EXTRACTION: Also return a top-level "typeColors" object mapping exact even
   try {
     raw = JSON.parse(match[0]) as typeof raw
   } catch {
-    console.error('[gemini] JSON parse failed. finishReason=%s tail=%s',
-      finishReason, match[0].slice(-300))
     // finishReason=STOP でも末尾の ] / } が欠落する場合があるため修復を試みる
-    const repaired = repairTruncatedJson(match[0])
-    console.info('[gemini] Attempting JSON repair. originalLen=%d repairedLen=%d',
-      match[0].length, repaired.length)
-    raw = JSON.parse(repaired) as typeof raw
+    try {
+      raw = JSON.parse(repairTruncatedJson(match[0])) as typeof raw
+    } catch {
+      throw new GeminiParseError()
+    }
   }
 
   if ('isCalendar' in raw && raw.isCalendar === false) {
@@ -331,22 +324,9 @@ COLOR EXTRACTION: Also return a top-level "typeColors" object mapping exact even
       }
     })
     .filter((ev) => {
-      if (!ev.date || !ev.title) {
-        console.warn('[gemini] skipping event with empty field:', ev)
-        return false
-      }
-      // 対象期間が指定されている場合: ISO 形式チェック＋期間内フィルタ
-      if (hasFiscalRange) {
-        if (!/^\d{4}-\d{2}-\d{2}$/.test(ev.date)) {
-          console.warn('[gemini] skipping event with invalid date format:', ev)
-          return false
-        }
-        if (!isDateInRange(ev.date, fiscalYearStart!, fiscalYearEnd!)) {
-          console.warn('[gemini] skipping out-of-range event:', ev)
-          return false
-        }
-      }
-      return true
+      if (!ev.date || !ev.title) return false
+      return !hasFiscalRange ||
+        (/^\d{4}-\d{2}-\d{2}$/.test(ev.date) && isDateInRange(ev.date, fiscalYearStart!, fiscalYearEnd!))
     })
 
   return {
@@ -442,11 +422,14 @@ export async function parseManualGarbageInstruction(
   const result = await model.generateContent(prompt)
   const text = result.response.text().trim()
   const match = text.match(/\{[\s\S]*\}/)
-  if (!match) {
-    throw new Error(`Gemini returned unexpected format: ${text.slice(0, 200)}`)
-  }
+  if (!match) throw new GeminiParseError()
 
-  const raw = JSON.parse(match[0]) as { title?: string; events?: Array<Record<string, string>> }
+  let raw: { title?: string; events?: Array<Record<string, string>> }
+  try {
+    raw = JSON.parse(match[0]) as typeof raw
+  } catch {
+    throw new GeminiParseError()
+  }
   const events: CalendarEvent[] = (raw.events || [])
     .map((item) => {
       const desc = (item.description ?? '').trim()
@@ -456,17 +439,8 @@ export async function parseManualGarbageInstruction(
         description: desc || undefined,
       }
     })
-    .filter((ev) => {
-      if (!ev.date || !ev.title) {
-        console.warn('[gemini/manual] skipping event with empty field:', ev)
-        return false
-      }
-      if (!/^\d{4}-\d{2}-\d{2}$/.test(ev.date) || !isDateInRange(ev.date, fiscalYearStart, fiscalYearEnd)) {
-        console.warn('[gemini/manual] skipping out-of-range event:', ev)
-        return false
-      }
-      return true
-    })
+    .filter((ev) => ev.title && /^\d{4}-\d{2}-\d{2}$/.test(ev.date) &&
+      isDateInRange(ev.date, fiscalYearStart, fiscalYearEnd))
 
   return {
     title: raw.title ?? (language === 'en' ? 'Manual garbage collection rules' : '手入力: ゴミ収集ルール'),

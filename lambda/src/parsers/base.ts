@@ -21,3 +21,10 @@ export class NotACalendarError extends Error {
   }
 }
 
+export class GeminiParseError extends Error {
+  constructor() {
+    super('GEMINI_PARSE_ERROR')
+    this.name = 'GeminiParseError'
+  }
+}
+

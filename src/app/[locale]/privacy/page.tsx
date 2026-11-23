@@ -67,10 +67,12 @@ function PrivacyJa() {
           <ul className="list-decimal list-inside space-y-2 ml-4">
             <li><strong>Googleアカウント情報</strong>：メールアドレス、アクセストークン・リフレッシュトークン</li>
             <li><strong>LINE連携情報</strong>：LINEのユーザー識別子、およびLINE経由で送信されたテキストメッセージ・画像データ</li>
-            <li><strong>アップロードされたデータ</strong>：PDFファイル等の画像・ドキュメントデータ、およびそこから解析されたイベント情報</li>
+            <li><strong>入力・アップロードデータ</strong>：PDFや画像、手入力した収集ルールや分別の質問、およびそれらから抽出した予定情報</li>
+            <li><strong>お問い合わせ・フィードバック</strong>：お問い合わせフォームに入力した氏名、メールアドレス、本文、およびフィードバックの投稿・返信</li>
             <li><strong>利用情報</strong>：ジョブの処理履歴、サービス利用ログ</li>
             <li><strong>アクセス情報</strong>：IPアドレス、アクセス日時、ブラウザ情報</li>
           </ul>
+          <p>フィードバックの投稿と返信は、ログインした他の利用者にも表示されます。公開したくない内容はお問い合わせフォームをご利用ください。</p>
         </div>
       </section>
       <section>
@@ -78,7 +80,7 @@ function PrivacyJa() {
         <div className="text-gray-700 space-y-3">
           <p>当社は、取得した個人情報を以下の目的で利用します。</p>
           <ul className="list-decimal list-inside space-y-2 ml-4">
-            <li>本サービスの提供（PDFの解析・Googleカレンダーへの予定登録）のため</li>
+            <li>本サービスの提供（資料や手入力の解析、分別の判定、Googleカレンダーへの予定登録）のため</li>
             <li>ユーザー認証および本人確認のため</li>
             <li>本サービスの維持・改善のため</li>
             <li>お問い合わせへの対応のため</li>
@@ -92,10 +94,11 @@ function PrivacyJa() {
         <div className="text-gray-700 space-y-3">
           <p>本サービスがGoogleアカウントから取得する情報の利用は、以下の目的に限定されます。</p>
           <ul className="list-disc list-inside space-y-2 ml-4">
-            <li>ユーザーのGoogleカレンダーへの予定の登録・確認（OAuth認証による最小限のスコープ <code>https://www.googleapis.com/auth/calendar.events</code> の利用）</li>
+            <li>Googleカレンダーへの予定の登録・確認（<code>calendar.events</code>）と、登録先候補の取得（<code>calendar.calendarlist.readonly</code>）</li>
             <li>ユーザーの認証・識別（<code>email</code>, <code>profile</code>, <code>openid</code>）</li>
+            <li>メールアドレスの利用（通知の配信と、開発支援時の決済に必要な連絡先の入力）</li>
           </ul>
-          <p className="mt-3">取得したGoogleアカウント情報は、上記以外の目的には利用せず、第三者への提供も行いません。また、OAuth認証によって取得したアクセストークン等の認証情報は、通信の暗号化や厳格なアクセス制御によって安全に保護・管理されます。</p>
+          <p className="mt-3">メールアドレスの外部サービスへの送信は、第5条に記載する配信と決済に必要な範囲に限定します。OAuthトークンは暗号化して保存し、サーバーからのみアクセスできるように管理します。</p>
           <p>本サービスのGoogleAPIの利用は、
             <a href="https://developers.google.com/terms/api-services-user-data-policy" target="_blank" rel="noopener noreferrer" className="text-teal-600 hover:underline">
               Googleのユーザーデータポリシー
@@ -115,11 +118,14 @@ function PrivacyJa() {
         <div className="text-gray-700 space-y-3">
           <p>本サービスでは、機能提供の目的で以下の外部サービスを利用しており、必要な範囲でデータを送信します。</p>
           <ul className="list-disc list-inside space-y-2 ml-4">
-            <li><strong>インフラストラクチャ</strong>：Supabase、Cloudflare R2、AWS Lambda</li>
+            <li><strong>インフラストラクチャ</strong>：Supabase（認証・データベース）、Cloudflare R2（元ファイルの一時保存）、AWS Lambda（処理）、Vercel（ホスティング）</li>
             <li><strong>AI解析・判定</strong>：Google Gemini API
-              <p className="ml-5 mt-1 text-sm text-gray-600">※アップロードされたPDFデータや、LINE経由で送信されたテキスト・画像データが送信されます。これらのデータは当社からAIモデルの学習に利用されない設定（オプトアウト）で送信しており、ユーザーのプライバシー保護に努めています。</p>
+              <p className="ml-5 mt-1 text-sm text-gray-600">アップロードされたPDFや画像、手入力した収集ルール、WebやLINEで送信した分別の質問や画像を、解析・判定のためGoogleに送ります。Googleによる取扱いは適用される利用規約に従います。有料サービスでは入力と応答はGoogleの製品改善に使われず、安全性の確保などのため一定期間記録される場合があります。無料サービスでは製品改善に使われる場合があります。個人情報や機密情報は送信前に取り除いてください。 <a href="https://ai.google.dev/gemini-api/terms" target="_blank" rel="noopener noreferrer" className="text-teal-600 hover:underline">Gemini APIの利用規約</a></p>
             </li>
             <li><strong>API連携</strong>：Google Calendar API（カレンダー登録）、LINE Messaging API（LINE Bot）</li>
+            <li><strong>メール配信</strong>：Resend。お問い合わせの氏名、メールアドレス、本文を運営窓口に届けます。解析完了やフィードバック返信などの通知では、宛先メールアドレスと通知本文（資料名や確認先のリンクを含む場合があります）を送信します。</li>
+            <li><strong>開発支援の決済</strong>：Stripe Checkout。決済手続きに必要な金額や、ログイン中の場合はメールアドレスとアカウント識別子をStripeに送信します。カード情報はStripeの決済画面で入力します。</li>
+            <li><strong>アクセス解析</strong>：Vercel Web Analytics。ページの閲覧や参照元などの利用状況を集計します。</li>
           </ul>
         </div>
       </section>
@@ -127,6 +133,7 @@ function PrivacyJa() {
         <h2 className="text-2xl font-semibold text-gray-900 mb-4">第6条（個人情報の開示・訂正・削除）</h2>
         <div className="text-gray-700 space-y-3">
           <p>ユーザーは、自己の個人情報について、開示、訂正、削除を求めることができます。ご希望の場合は、下記お問い合わせ窓口までご連絡ください。</p>
+          <p>アップロードされた元ファイルは通常、解析処理の完了後に削除します。残っている元ファイルは、アップロードから7日で削除対象になります。抽出した予定や確認・編集中の内容は、予定の確認、登録、通知に必要な範囲で保存します。</p>
           <p>アカウントの削除は、ログイン後のダッシュボードにある「アカウント」欄の「退会する」から行えます。アップロード・解析・カレンダー登録が進行中の場合は、処理完了後にお手続きください。</p>
           <p>退会すると、アカウント情報、アップロード資料、登録履歴、編集中の内容、お問い合わせ履歴、Google・LINEの連携情報を削除し、LINEの収集日通知を停止します。Googleカレンダーに登録済みの予定とGoogleアカウント自体は削除されません。退会前のデータは復元できません。</p>
           <p>開発支援の決済記録はアカウントとの紐付けを外して保持します。他の利用者も使用している同一資料の共有解析結果は保持し、退会者の編集内容は共有しません。削除処理が中断された場合は再試行し、処理完了後に復旧用の最小限の記録も削除します。</p>
@@ -166,7 +173,7 @@ function PrivacyJa() {
       </section>
       <div className="pt-8 mt-8 border-t border-gray-200">
         <p className="text-sm text-gray-600">制定日：2026年2月23日</p>
-        <p className="text-sm text-gray-600 mt-1">改定日：2026年3月7日</p>
+        <p className="text-sm text-gray-600 mt-1">改定日：2026年11月23日</p>
         <p className="text-sm text-gray-600 mt-2">運営者：茶木 涼</p>
       </div>
     </>
@@ -188,10 +195,12 @@ function PrivacyEn() {
           <ul className="list-decimal list-inside space-y-2 ml-4">
             <li><strong>Google Account Information</strong>: Email address, access tokens, and refresh tokens</li>
             <li><strong>LINE Integration Information</strong>: LINE user identifiers, and text messages/images sent via LINE</li>
-            <li><strong>Uploaded Data</strong>: PDF files, images, documents, and event information extracted from them</li>
+            <li><strong>Input and uploads</strong> include PDFs, images, manually entered collection rules, sorting questions, and event information extracted from them.</li>
+            <li><strong>Contact and feedback</strong> include the name, email address, and message entered in the contact form, and feedback posts and replies.</li>
             <li><strong>Usage Information</strong>: Job processing history, service usage logs</li>
             <li><strong>Access Information</strong>: IP address, access date/time, browser information</li>
           </ul>
+          <p>Feedback posts and replies are visible to other signed-in users. Use the contact form for information you wish to keep private.</p>
         </div>
       </section>
       <section>
@@ -199,7 +208,7 @@ function PrivacyEn() {
         <div className="text-gray-700 space-y-3">
           <p>We use collected personal information for the following purposes:</p>
           <ul className="list-decimal list-inside space-y-2 ml-4">
-            <li>Providing the Service (PDF analysis and Google Calendar registration)</li>
+            <li>Providing the Service (analyzing documents and manual entries, classifying items, and adding events to Google Calendar)</li>
             <li>User authentication and identity verification</li>
             <li>Maintaining and improving the Service</li>
             <li>Responding to inquiries</li>
@@ -213,10 +222,11 @@ function PrivacyEn() {
         <div className="text-gray-700 space-y-3">
           <p>Use of information obtained from Google accounts is strictly limited to the following purposes:</p>
           <ul className="list-disc list-inside space-y-2 ml-4">
-            <li>Registering and reviewing events in users&apos; Google Calendar (utilizing the minimum required OAuth scope: <code>https://www.googleapis.com/auth/calendar.events</code>)</li>
+            <li>Adding and reviewing events in Google Calendar (<code>calendar.events</code>) and listing calendars to select a destination (<code>calendar.calendarlist.readonly</code>)</li>
             <li>User authentication and identity verification (<code>email</code>, <code>profile</code>, <code>openid</code>)</li>
+            <li>Using the email address to deliver notifications and prefill contact information for development support payments</li>
           </ul>
-          <p className="mt-3">The obtained Google account information will not be used for any purposes other than the above, nor will it be provided to any third parties. Furthermore, authentication credentials such as access tokens obtained through OAuth are securely protected and managed using encrypted communication and strict access controls.</p>
+          <p className="mt-3">We share email addresses with the services in Article 5 as needed for email delivery and payments. OAuth tokens are stored in encrypted form and access is limited to our servers.</p>
           <p>Our use of Google APIs complies with the <a href="https://developers.google.com/terms/api-services-user-data-policy" target="_blank" rel="noopener noreferrer" className="text-teal-600 hover:underline">Google API Services User Data Policy</a>.</p>
         </div>
       </section>
@@ -229,11 +239,14 @@ function PrivacyEn() {
         <div className="text-gray-700 space-y-3">
           <p>The Service uses the following third-party services to provide its functionality and transmit data only to the necessary extent:</p>
           <ul className="list-disc list-inside space-y-2 ml-4">
-            <li><strong>Infrastructure</strong>: Supabase (authentication/database), Cloudflare R2 (temporary PDF storage), AWS Lambda</li>
-            <li><strong>AI Analysis</strong>: Google Gemini API
-              <p className="ml-5 mt-1 text-sm text-gray-600">* Uploaded PDFs, and texts/images sent via LINE are transmitted for analysis processing. These data are promptly deleted upon completion. To protect user privacy, we transmit these data using settings that strictly prohibit their use in training AI models (opt-out).</p>
+            <li><strong>Infrastructure</strong> includes Supabase for authentication and the database, Cloudflare R2 for temporary storage of original uploads, AWS Lambda for processing, and Vercel for hosting.</li>
+            <li><strong>AI analysis and classification</strong> use the Google Gemini API.
+              <p className="ml-5 mt-1 text-sm text-gray-600">We send Google uploaded PDFs and images, manually entered collection rules, and sorting questions and images submitted through the website or LINE. Google handles data under its applicable terms. For paid services, Google does not use inputs or responses to improve its products and may log them for a limited period for safety and security. For unpaid services, Google may use this data to improve its products. Remove personal or confidential information before submitting content. <a href="https://ai.google.dev/gemini-api/terms" target="_blank" rel="noopener noreferrer" className="text-teal-600 hover:underline">Gemini API terms</a></p>
             </li>
-            <li><strong>API Integration</strong>: Google Calendar API (for calendar registration), LINE Messaging API (for LINE Bot)</li>
+            <li><strong>API integrations</strong> use Google Calendar API to add events and LINE Messaging API to operate the LINE Bot.</li>
+            <li><strong>Email delivery</strong> uses Resend to forward your name, email address, and contact form message to GomiCale support. Resend also receives recipients&apos; email addresses and the contents of service notifications, which may include a document title or a review link.</li>
+            <li><strong>Payments</strong> use Stripe Checkout. We send Stripe the amount and, for signed-in users, their email address and account identifier as needed for checkout. Payment card details are entered on Stripe&apos;s checkout page.</li>
+            <li><strong>Traffic analytics</strong> use Vercel Web Analytics to measure page views, referrers, and other usage information in aggregate.</li>
           </ul>
         </div>
       </section>
@@ -241,6 +254,7 @@ function PrivacyEn() {
         <h2 className="text-2xl font-semibold text-gray-900 mb-4">Article 6 (Disclosure, Correction, Deletion)</h2>
         <p className="text-gray-700">Users may request disclosure, correction, or deletion of their personal information. Please contact us via the inquiry form below.</p>
         <div className="mt-3 space-y-3 text-gray-700">
+          <p>We normally delete original uploads after processing. Files that remain become eligible for automatic deletion seven days after upload. We retain extracted events and drafts as needed for review, calendar registration, and notifications.</p>
           <p>You can delete your account from the Account section of your dashboard. If an upload, analysis, or calendar import is in progress, please wait until it finishes.</p>
           <p>Deleting your account removes your account details, uploaded documents, import history, drafts, inquiry history, and Google and LINE connections, and stops LINE collection reminders. Events already added to Google Calendar and your Google account itself remain available. Deleted account data cannot be restored.</p>
           <p>Development support payment records are retained without a link to your account. Shared analysis results for documents also used by other users are retained; your edits are never shared. Interrupted deletion steps are retried, and the minimal recovery record is removed after cleanup finishes.</p>
@@ -277,7 +291,7 @@ function PrivacyEn() {
       </section>
       <div className="pt-8 mt-8 border-t border-gray-200">
         <p className="text-sm text-gray-600">Established: February 23, 2026</p>
-        <p className="text-sm text-gray-600 mt-1">Revised: March 7, 2026</p>
+        <p className="text-sm text-gray-600 mt-1">Revised: November 23, 2026</p>
         <p className="text-sm text-gray-600 mt-2">Operator: Ryo Chaki</p>
       </div>
     </>

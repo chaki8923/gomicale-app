@@ -57,7 +57,7 @@ function setup() {
       Object.assign(fixture.tables.jobs[0],{status:r.state==='ready'?'awaiting_confirmation':'processing'})
       return {data:true,error:null}
     }
-    if(name==='claim_calendar_import') { if(!r||r.user_id!==args.p_user_id||r.state!=='registering'||r.lease_until&&Date.parse(r.lease_until)>Date.now())return {data:[],error:null};r.lease_token=args.p_token;r.lease_until=new Date(Date.now()+960000).toISOString();return {data:[clone(r)],error:null} }
+    if(name==='claim_calendar_import') { if(fixture.claimError)return {data:null,error:fixture.claimError};if(!r||r.user_id!==args.p_user_id||r.state!=='registering'||r.lease_until&&Date.parse(r.lease_until)>Date.now())return {data:[],error:null};r.lease_token=args.p_token;r.lease_until=new Date(Date.now()+960000).toISOString();return {data:[clone(r)],error:null} }
     if(name==='finish_calendar_import') { if(r?.lease_token!==args.p_token)return {data:false,error:null};r.state='completed';r.registered_count=args.p_count;r.lease_token=null;fixture.tables.jobs[0].status='completed';return {data:true,error:null} }
     throw new Error(name)
   }}
@@ -65,7 +65,7 @@ function setup() {
 }
 const load=Module._load
 Module._load=function(request,parent,...args) {
-  if(request==='@google/generative-ai' && parent?.filename.endsWith('/parsers/gemini.ts'))return {GoogleGenerativeAI:class{getGenerativeModel(){return {generateContent:async input=>{visionPrompt=input;return {response:{text:()=>JSON.stringify(visionResponse)}}}}}},HarmCategory:{HARM_CATEGORY_DANGEROUS_CONTENT:'dangerous'},HarmBlockThreshold:{BLOCK_NONE:'none'}}
+  if(request==='@google/generative-ai' && parent?.filename.endsWith('/parsers/gemini.ts'))return {GoogleGenerativeAI:class{getGenerativeModel(){return {generateContent:async input=>{visionPrompt=input;return {response:{text:()=>typeof visionResponse==='string'?visionResponse:JSON.stringify(visionResponse)}}}}}},HarmCategory:{HARM_CATEGORY_DANGEROUS_CONTENT:'dangerous'},HarmBlockThreshold:{BLOCK_NONE:'none'}}
   if(request==='resend' && parent?.filename.includes('/lambda/src/'))return {Resend:class{emails={send:async(data,options)=>{
     fixture.emailRequests.push({data:clone(data),options})
     if(fixture.mailFail)return {error:{message:'mock provider failure'}}
@@ -93,7 +93,7 @@ Module._load=function(request,parent,...args) {
       GetObjectCommand:class{},
       DeleteObjectCommand:class{constructor(input){this.kind='delete';this.input=input}},
     }
-    if(request==='./parsers/factory')return {createPdfParser:()=>({parse:async()=>{fixture.parseCalls++;return {events:fixture.parsedEvents ?? source().map(({date,title})=>({date,title})),typeColors:{Paper:'#46d6db'},parserMode:'garbage'}}})}
+    if(request==='./parsers/factory')return {createPdfParser:()=>({parse:async()=>{fixture.parseCalls++;if(fixture.parseError)throw fixture.parseError;return {title:fixture.fileTitle,events:fixture.parsedEvents ?? source().map(({date,title})=>({date,title})),typeColors:{Paper:'#46d6db'},parserMode:'garbage'}}})}
     if(request==='./parsers/gemini')return {parseManualGarbageInstruction:async()=>({events:fixture.parsedEvents ?? source()})}
     if(request==='./calendar/client')return {...calendar,refreshAccessToken:async()=>{fixture.tokenCalls++;return 'access'},batchInsertGarbageEvents:async(...args)=>{fixture.writes.push(args);if(fixture.pause){fixture.pause=false;await args[7].checkpoint(1);throw new calendar.ImportTimeBudgetError()}if(fixture.fail)throw new Error('Temporary failure');return {inserted:args[1].length,skipped:0}}}
     if(request==='resend')return {Resend:class{emails={send:async data=>{fixture.emails.push(data);return {data:{id:'mock'}}}}}}
@@ -230,6 +230,32 @@ test('a valid manual analysis uses its own job key without reading R2', async ()
   assert.equal(fixture.tables.parsed_pdfs.length, 1)
   assert.deepEqual(fixture.objectDeletes, [])
 })
+test('Lambda logs job IDs and safe codes without document, recipient, or provider data', async (t) => {
+  const review=setup()
+  review.state='analyzing'
+  fixture.fileTitle='Private school calendar'
+  const messages=[]
+  for(const level of ['info','warn','error'])t.mock.method(console,level,(...args)=>messages.push(args))
+  const event={action:'analyze',jobId:review.job_id,userId:review.user_id,r2ObjectKey:uploadKey,timezone:'Asia/Tokyo'}
+  await worker.handler(event)
+  assert.equal(review.state,'ready')
+
+  const failed=setup()
+  failed.state='analyzing'
+  fixture.parseError=new Error('Provider failure for private-person@example.test')
+  await worker.handler({...event,jobId:failed.job_id})
+  assert.equal(failed.state,'error')
+
+  fixture.claimError={message:'Private provider credentials',details:'secret test token'}
+  await assert.rejects(worker.handler({...event,action:'register'}),{message:'WORKER_RETRY_REQUIRED'})
+
+  assert.ok(messages.some(([name,fields])=>name==='[analysis] parsed' && fields.jobId===review.job_id && fields.eventCount===2))
+  assert.ok(messages.some(([name,fields])=>name==='[analysis] failed' && fields.code==='UNKNOWN'))
+  assert.ok(messages.some(([name,fields])=>name==='[worker] retry required' && fields.code==='WORKER_RETRY_REQUIRED'))
+  for(const secret of [uploadKey,review.user_id,'Asia/Tokyo',fixture.user.email,'test@example.test','Private school calendar','private-person@example.test','Private provider credentials','secret test token'].filter(Boolean)){
+    assert.ok(!JSON.stringify(messages).includes(secret),`log contains ${secret}`)
+  }
+})
 test('registration failure stays failed; retry uses the frozen content and only success notifies',async()=>{
   const r=setup();r.state='registering';r.confirmed=draft();r.confirmed.events[1].included=false;fixture.fail=true
   await worker.handler({action:'register',jobId:r.job_id,userId:'alice'})
@@ -314,6 +340,13 @@ test('parser preserves detected category colors and leaves monochrome/manual col
   assert.deepEqual(mono.typeColors,{});assert.equal(model.createSourceEvents(mono.events,mono.typeColors)[0].sourceColor,null)
   const manual=await parseManualGarbageInstruction('Every Monday paper','2026-04-01','2027-03-31','en')
   assert.equal(model.createSourceEvents(manual.events,manual.typeColors)[0].colorId,null)
+})
+test('malformed Gemini output produces a parse code without retaining response text in the error',async()=>{
+  const {GeminiAutoParser,parseManualGarbageInstruction}=require('../lambda/src/parsers/gemini.ts')
+  visionResponse='{ "events": private-response-text }'
+  const expected={name:'GeminiParseError',message:'GEMINI_PARSE_ERROR'}
+  await assert.rejects(new GeminiAutoParser('ja').parse(Buffer.from('fixture'),'image/png'),expected)
+  await assert.rejects(parseManualGarbageInstruction('Fixture rule','2026-04-01','2027-03-31','en'),expected)
 })
 test('worker revalidates ownership after confirmation before any writes',async()=>{
   const r=setup();r.state='registering';r.confirmed=draft();fixture.owner=false
