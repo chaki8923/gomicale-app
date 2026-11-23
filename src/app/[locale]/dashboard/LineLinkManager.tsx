@@ -17,6 +17,7 @@ export function LineLinkManager({ hasCompletedJob }: LineLinkManagerProps) {
   const [loading, setLoading] = useState(true)
   const [generating, setGenerating] = useState(false)
   const [unlinking, setUnlinking] = useState(false)
+  const [unlinkFailed, setUnlinkFailed] = useState(false)
   const [copied, setCopied] = useState(false)
 
   const fetchStatus = async () => {
@@ -46,11 +47,18 @@ export function LineLinkManager({ hasCompletedJob }: LineLinkManagerProps) {
   const handleUnlink = async () => {
     if (!confirm(t('unlinkConfirm'))) return
     setUnlinking(true)
-    await fetch('/api/line-link', { method: 'DELETE' })
-    setLinked(false)
-    setCode(null)
-    setExpiresAt(null)
-    setUnlinking(false)
+    setUnlinkFailed(false)
+    try {
+      const response = await fetch('/api/line-link', { method: 'DELETE' })
+      if (!response.ok) throw new Error('LINE_UNLINK_FAILED')
+      setLinked(false)
+      setCode(null)
+      setExpiresAt(null)
+    } catch {
+      setUnlinkFailed(true)
+    } finally {
+      setUnlinking(false)
+    }
   }
 
   const handleCopy = () => {
@@ -124,6 +132,7 @@ export function LineLinkManager({ hasCompletedJob }: LineLinkManagerProps) {
           >
             {unlinking ? t('unlinking') : t('unlink')}
           </Button>
+          {unlinkFailed && <p role="alert" className="text-sm text-red-600">{t('unlinkFailed')}</p>}
         </div>
       ) : (
         <div className="space-y-4">

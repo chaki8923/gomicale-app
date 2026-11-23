@@ -29,6 +29,10 @@ function setup(){
   const existed=f.exists;f.exists=false;return {error:existed?null:{status:404}}
  }}},rpc:async(name,args)=>{
   if(name==='account_is_active')return {data:f.exists&&!f.tables.account_deletion_requests.length,error:null}
+  if(name==='read_google_tokens'){
+   const integration=f.tables.user_integrations.find(row=>row.user_id===args.p_user_id)
+   return {data:integration?[{refresh_token:integration.google_refresh_token_enc,access_token:integration.google_access_token_enc}]:[],error:null}
+  }
   if(name==='account_deletion_blockers')return {data:f.activeJobs,error:null}
   if(name==='cleanup_deleted_account_cache'){f.calls.push(['cache',args.p_user_id]);return {data:true,error:null}}
   if(name==='begin_account_deletion'){

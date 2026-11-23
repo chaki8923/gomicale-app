@@ -275,52 +275,19 @@ async function handleMessageEvent(event: LineMessageEvent) {
     const text = event.message.text.trim()
 
     if (/^\d{6}$/.test(text)) {
-      const now = new Date().toISOString()
-      const { data: linkCode } = await serviceClient
-        .from('line_link_codes')
-        .select('id, user_id, expires_at, used_at')
-        .eq('code', text)
-        .single()
-
-      if (!linkCode) {
-        await replyText(
-          event.replyToken,
-          'Code not found. Please issue a new code from the GomiCale dashboard.\n\nコードが見つかりませんでした。ゴミカレのダッシュボードで新しいコードを発行してください。'
-        )
-        return
-      }
-      if (linkCode.used_at) {
-        await replyText(
-          event.replyToken,
-          'This code has already been used. Please issue a new code from the GomiCale dashboard.\n\nこのコードはすでに使用済みです。ゴミカレのダッシュボードで新しいコードを発行してください。'
-        )
-        return
-      }
-      if (new Date(linkCode.expires_at) < new Date(now)) {
-        await replyText(
-          event.replyToken,
-          'The code has expired. Please issue a new code from the GomiCale dashboard.\n\nコードの有効期限が切れています。ゴミカレのダッシュボードで新しいコードを発行してください。'
-        )
+      const { data: result, error } = await serviceClient.rpc('consume_line_link_code', {
+        p_code: text,
+        p_source_id: lineSourceId,
+      })
+      if (error) throw new Error('LINE_LINK_FAILED')
+      if (result !== 'linked') {
+        const message = result === 'linked_elsewhere'
+          ? 'This chat is already linked. Disconnect it from the other account first.\n\nこのトークは連携済みです。先に既存のアカウントで連携を解除してください。'
+          : 'This code cannot be used. Please issue a new code from the GomiCale dashboard.\n\nこのコードは使用できません。ゴミカレのダッシュボードで新しいコードを発行してください。'
+        await replyText(event.replyToken, message)
         return
       }
 
-      if (!await isAccountActive(serviceClient,linkCode.user_id)) return
-      await serviceClient
-        .from('line_links')
-        .upsert({ user_id: linkCode.user_id, line_source_id: lineSourceId }, { onConflict: 'line_source_id' })
-
-      if (event.source.type === 'user' && event.source.userId) {
-        await serviceClient
-          .from('user_integrations')
-          .upsert({ user_id: linkCode.user_id, line_user_id: event.source.userId }, { onConflict: 'user_id' })
-      }
-
-      await serviceClient
-        .from('line_link_codes')
-        .update({ used_at: now })
-        .eq('id', linkCode.id)
-
-      if (!await isAccountActive(serviceClient,linkCode.user_id)) return
       await replyText(
         event.replyToken,
         '✅ GomiCale LINE integration complete!\n\nYou can now look up garbage sorting via LINE.\nTry sending "plastic bottle" or "battery" 🗑️\n\n✅ ゴミカレとのLINE連携が完了しました！\n\nこれからはLINEでゴミの分別を調べられます。\n例：「ペットボトル」「電池」と送ってみてください 🗑️'
@@ -339,31 +306,14 @@ async function handleMessageEvent(event: LineMessageEvent) {
     .eq('line_source_id', lineSourceId)
     .single()
 
-  let userId: string
-
-  if (lineLink) {
-    userId = lineLink.user_id
-  } else {
-    const { data: integration } = await serviceClient
-      .from('user_integrations')
-      .select('user_id')
-      .eq('line_user_id', lineSourceId)
-      .single()
-
-    if (integration) {
-      userId = integration.user_id
-      if (!await isAccountActive(serviceClient,userId)) return
-      await serviceClient
-        .from('line_links')
-        .upsert({ user_id: userId, line_source_id: lineSourceId }, { onConflict: 'line_source_id' })
-    } else {
-      await replyText(
-        event.replyToken,
-        'GomiCale is not linked yet.\nVisit https://gomicale.jp/dashboard, go to "LINE Integration", and send the 6-digit code here.\n\nまだゴミカレと連携されていません。\nゴミカレのダッシュボード（https://gomicale.jp/dashboard）にアクセスし、「LINEと連携」から6桁のコードを取得して送信してください。'
-      )
-      return
-    }
+  if (!lineLink) {
+    await replyText(
+      event.replyToken,
+      'GomiCale is not linked yet.\nVisit https://gomicale.jp/dashboard, go to "LINE Integration", and send the 6-digit code here.\n\nまだゴミカレと連携されていません。ゴミカレのダッシュボード（https://gomicale.jp/dashboard）にアクセスし、「LINEと連携」から6桁のコードを取得して送信してください。'
+    )
+    return
   }
+  const userId = lineLink.user_id
 
   // ユーザーの最新ゴミカレジョブを取得
   if (!await isAccountActive(serviceClient,userId)) return

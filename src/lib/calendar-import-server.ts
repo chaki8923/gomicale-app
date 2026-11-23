@@ -47,13 +47,14 @@ export async function ownImport(jobId: string) {
   return { user, db, review }
 }
 export async function googleToken(userId: string, db: ReturnType<typeof getSupabaseServiceClient>) {
-  const { data, error } = await db.from('user_integrations').select('google_refresh_token_enc,selected_calendar_id').eq('user_id', userId).maybeSingle()
+  const { data: rows, error } = await db.rpc('read_google_tokens', { p_user_id: userId })
   if (error) throw error
-  if (!data?.google_refresh_token_enc) throw new GoogleAccessError('GOOGLE_REAUTH_REQUIRED')
+  const data = rows?.[0]
+  if (!data?.refresh_token) throw new GoogleAccessError('GOOGLE_REAUTH_REQUIRED')
   const response = await fetch('https://oauth2.googleapis.com/token', {
     method: 'POST', headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
     body: new URLSearchParams({ client_id: process.env.GOOGLE_CLIENT_ID ?? '', client_secret: process.env.GOOGLE_CLIENT_SECRET ?? '',
-      refresh_token: data.google_refresh_token_enc, grant_type: 'refresh_token' }), signal: AbortSignal.timeout(20000),
+      refresh_token: data.refresh_token, grant_type: 'refresh_token' }), signal: AbortSignal.timeout(20000),
   })
   const token = await response.json() as { access_token?: string; error?: string }
   if (token.error === 'invalid_grant' || response.status === 401) throw new GoogleAccessError('GOOGLE_REAUTH_REQUIRED')

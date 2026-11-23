@@ -42,9 +42,13 @@ const manualKey = 'manual/alice/00000000-0000-4000-8000-000000000003.json'
 
 function setup() {
   const review={registration_mode:'review',job_id:'00000000-0000-4000-8000-000000000001',user_id:'alice',state:'ready',revision:0,source_events:source(),draft:draft(),confirmed:null,language:'ja',lease_token:null,lease_until:null,error:null,registered_count:0,updated_at:new Date().toISOString()}
-  fixture={tick:Date.now(),tables:{calendar_imports:[review],jobs:[{id:review.job_id,user_id:'alice',status:'awaiting_confirmation',r2_object_key:uploadKey,pdf_hash:'hash',parser_mode:'garbage'}],user_integrations:[{user_id:'alice',google_refresh_token_enc:'refresh',selected_calendar_id:null,line_user_id:'linked'}],parsed_pdfs:[]},user:{id:'alice'},invocations:[],writes:[],emails:[],emailRequests:[],emailKeys:new Map(),dispatches:[],objectReads:0,parseCalls:0,tokenCalls:0,owner:true,fail:false}
+  fixture={tick:Date.now(),tables:{calendar_imports:[review],jobs:[{id:review.job_id,user_id:'alice',status:'awaiting_confirmation',r2_object_key:uploadKey,pdf_hash:'hash',parser_mode:'garbage'}],user_integrations:[{user_id:'alice',google_refresh_token_enc:'refresh',selected_calendar_id:null,line_user_id:'linked'}],parsed_pdfs:[]},user:{id:'alice'},invocations:[],writes:[],emails:[],emailRequests:[],emailKeys:new Map(),dispatches:[],objectReads:0,objectDeletes:[],parseCalls:0,tokenCalls:0,owner:true,fail:false}
   fixture.db={from:table=>new Query(table),auth:{getUser:async()=>({data:{user:fixture.user}}),admin:{getUserById:async()=>({data:{user:{email:'test@example.test'}}})}}, rpc:async(name,args)=>{
     if(name==='account_is_active')return {data:!fixture.deleting,error:null}
+    if(name==='read_google_tokens') {
+      const integration=fixture.tables.user_integrations.find(row=>row.user_id===args.p_user_id)
+      return {data:integration?[{refresh_token:integration.google_refresh_token_enc,selected_calendar_id:integration.selected_calendar_id}]:[],error:null}
+    }
     const r=fixture.tables.calendar_imports.find(r=>r.job_id===args.p_job_id)
     if(name==='prepare_calendar_review') {
       if(r?.state!=='analyzing')return {data:false,error:null}
@@ -76,7 +80,19 @@ Module._load=function(request,parent,...args) {
   if(request==='@aws-sdk/client-lambda')return {LambdaClient:class {async send(command){fixture.invocations.push(command.input);return {StatusCode:202}}},InvokeCommand:class {constructor(input){this.input=input}}}
   if(parent?.filename.endsWith('/lambda/src/index.ts')) {
     if(request==='@supabase/supabase-js')return {createClient:()=>fixture.db}
-    if(request==='@aws-sdk/client-s3')return {S3Client:class{async send(){fixture.objectReads++;return {Body:{transformToByteArray:async()=>new Uint8Array([1,2])},ContentType:'image/png'}}},GetObjectCommand:class{}}
+    if(request==='@aws-sdk/client-s3')return {
+      S3Client:class{async send(command){
+        if(command.kind==='delete'){
+          fixture.objectDeletes.push(command.input.Key)
+          if(fixture.deleteFails)throw new Error('storage unavailable')
+          return {}
+        }
+        fixture.objectReads++
+        return {Body:{transformToByteArray:async()=>new Uint8Array([1,2])},ContentType:'image/png'}
+      }},
+      GetObjectCommand:class{},
+      DeleteObjectCommand:class{constructor(input){this.kind='delete';this.input=input}},
+    }
     if(request==='./parsers/factory')return {createPdfParser:()=>({parse:async()=>{fixture.parseCalls++;return {events:fixture.parsedEvents ?? source().map(({date,title})=>({date,title})),typeColors:{Paper:'#46d6db'},parserMode:'garbage'}}})}
     if(request==='./parsers/gemini')return {parseManualGarbageInstruction:async()=>({events:fixture.parsedEvents ?? source()})}
     if(request==='./calendar/client')return {...calendar,refreshAccessToken:async()=>{fixture.tokenCalls++;return 'access'},batchInsertGarbageEvents:async(...args)=>{fixture.writes.push(args);if(fixture.pause){fixture.pause=false;await args[7].checkpoint(1);throw new calendar.ImportTimeBudgetError()}if(fixture.fail)throw new Error('Temporary failure');return {inserted:args[1].length,skipped:0}}}
@@ -172,6 +188,7 @@ test('review analysis stores an isolated draft, emails the review link, and make
   assert.equal(fixture.writes.length,0);assert.equal(fixture.tokenCalls,0);assert.equal(fixture.emails.length,1);assert.match(fixture.emails[0].subject,/解析が完了/);assert.match(fixture.emails[0].text,new RegExp('/ja/jobs/'+r.job_id+'/review'))
   assert.equal(fixture.tables.parsed_pdfs[0].extracted_json.events[0].included,undefined) // parser output is source data; no user edits are added
   assert.ok(fixture.tables.parsed_pdfs[0].pdf_hash.endsWith('_colors_v1'))
+  assert.deepEqual(fixture.objectDeletes, [uploadKey])
 })
 test('an out-of-scope object key is rejected before dispatch or storage access', async () => {
   const review = setup()
@@ -191,6 +208,7 @@ test('an out-of-scope object key is rejected before dispatch or storage access',
   await worker.handler({ action: 'analyze', jobId: job.id, userId: 'alice', r2ObjectKey: job.r2_object_key })
   assert.equal(fixture.objectReads, 0)
   assert.equal(fixture.parseCalls, 0)
+  assert.deepEqual(fixture.objectDeletes, [])
   assert.equal(review.error, 'UPLOAD_FAILED')
 })
 test('a valid manual analysis uses its own job key without reading R2', async () => {
@@ -210,6 +228,7 @@ test('a valid manual analysis uses its own job key without reading R2', async ()
   assert.equal(review.state, 'ready')
   assert.equal(fixture.objectReads, 0)
   assert.equal(fixture.tables.parsed_pdfs.length, 1)
+  assert.deepEqual(fixture.objectDeletes, [])
 })
 test('registration failure stays failed; retry uses the frozen content and only success notifies',async()=>{
   const r=setup();r.state='registering';r.confirmed=draft();r.confirmed.events[1].included=false;fixture.fail=true

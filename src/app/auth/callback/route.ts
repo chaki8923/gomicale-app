@@ -85,8 +85,7 @@ export async function GET(request: NextRequest) {
   if (providerRefreshToken) {
     const serviceClient = getSupabaseServiceClient()
 
-    // RLS をバイパスして Service Role でトークンを保存
-    // 暗号化は Supabase Edge Function または DB 関数で行う（ここではプレーンストア、本番要暗号化）
+    // The database trigger encrypts tokens once the Vault key has been activated.
     const upsertData: {
       user_id: string
       google_refresh_token_enc: string
@@ -95,7 +94,6 @@ export async function GET(request: NextRequest) {
       google_calendar_scope_ok?: boolean
     } = {
       user_id: user.id,
-      // 本番環境では pgp_sym_encrypt を通じて暗号化すること
       google_refresh_token_enc: providerRefreshToken,
       google_access_token_enc:  providerAccessToken ?? null,
       token_expires_at: session.expires_at
@@ -113,7 +111,7 @@ export async function GET(request: NextRequest) {
       .upsert(upsertData, { onConflict: 'user_id' })
 
     if (upsertError) {
-      console.error('[auth/callback] upsert user_integrations error:', upsertError)
+      console.error('[auth/callback] upsert user_integrations failed:', upsertError.code)
       // トークン保存に失敗してもログイン自体は継続させる
     }
   } else if (providerAccessToken && calendarScopeOk !== null) {

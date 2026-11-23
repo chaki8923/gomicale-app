@@ -445,6 +445,9 @@ export type Database = {
       }
     }
     Functions: {
+      read_google_tokens: { Args: { p_user_id: string }; Returns: { refresh_token: string | null; access_token: string | null; selected_calendar_id: string | null }[] }
+      unlink_line_account: { Args: { p_user_id: string }; Returns: undefined }
+      consume_line_link_code: { Args: { p_code: string; p_source_id: string }; Returns: string }
       claim_inquiry_notification: { Args: { p_token: string; p_notification_id?: string }; Returns: InquiryNotification[] }
       account_is_active: { Args: { p_user_id: string }; Returns: boolean }
       account_deletion_blockers: { Args: { p_user_id: string }; Returns: { id: string; title: string | null; status: string }[] }

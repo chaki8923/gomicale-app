@@ -285,6 +285,7 @@
       "unlinking": "Disconnecting...",
       "unlink": "Disconnect LINE",
       "unlinkConfirm": "Are you sure you want to disconnect LINE?",
+      "unlinkFailed": "LINE could not be disconnected. Please try again.",
       "stepsTitle": "How to connect",
       "step1": "Press the \"Issue Code\" button below",
       "step2": "Copy the displayed 6-digit code",

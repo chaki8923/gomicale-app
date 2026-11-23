@@ -285,6 +285,7 @@
       "unlinking": "解除中...",
       "unlink": "LINE 連携を解除する",
       "unlinkConfirm": "LINEとの連携を解除しますか？",
+      "unlinkFailed": "LINE連携を解除できませんでした。もう一度お試しください。",
       "stepsTitle": "連携手順",
       "step1": "下の「コードを発行する」ボタンを押す",
       "step2": "表示された6桁のコードをコピーする",

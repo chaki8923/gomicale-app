@@ -4,6 +4,7 @@ import { getSupabaseServiceClient } from '@/lib/supabase/server'
 import { isAccountActive } from '../../../../../shared/account-lifecycle'
 import { retryAccountDeletions } from '@/lib/account-deletion-server'
 import { sendInquiryNotifications } from '@/lib/inquiry-notifications'
+import { timingSafeEqual } from 'node:crypto'
 
 export const maxDuration = 60
 
@@ -18,7 +19,7 @@ function getTomorrowJST(): string {
 
 async function sendPushMessage(to: string, text: string): Promise<void> {
   const accessToken = process.env.LINE_CHANNEL_ACCESS_TOKEN
-  if (!accessToken) return
+  if (!accessToken) throw new Error('LINE_TOKEN_MISSING')
 
   const res = await fetch('https://api.line.me/v2/bot/message/push', {
     method: 'POST',
@@ -32,10 +33,7 @@ async function sendPushMessage(to: string, text: string): Promise<void> {
     }),
   })
 
-  if (!res.ok) {
-    const body = await res.text()
-    throw new Error(`LINE push failed: ${res.status} ${body}`)
-  }
+  if (!res.ok) throw new Error('LINE_PUSH_FAILED')
 }
 
 /**
@@ -46,11 +44,11 @@ async function sendPushMessage(to: string, text: string): Promise<void> {
 
 export async function GET(request: NextRequest) {
   const cronSecret = process.env.CRON_SECRET
-  if (cronSecret) {
-    const authHeader = request.headers.get('authorization')
-    if (authHeader !== `Bearer ${cronSecret}`) {
-      return NextResponse.json({ error: 'Unauthorized' }, { status: 401 })
-    }
+  if (!cronSecret) return NextResponse.json({ error: 'CRON_NOT_CONFIGURED' }, { status: 503 })
+  const expected = Buffer.from(`Bearer ${cronSecret}`)
+  const supplied = Buffer.from(request.headers.get('authorization') ?? '')
+  if (supplied.length !== expected.length || !timingSafeEqual(supplied, expected)) {
+    return NextResponse.json({ error: 'Unauthorized' }, { status: 401 })
   }
 
   await retryAccountDeletions()
@@ -70,7 +68,7 @@ export async function GET(request: NextRequest) {
   }
 
   let sentCount = 0
-  const errors: string[] = []
+  let failedCount = 0
 
   for (const link of lineLinks) {
     try {
@@ -173,12 +171,15 @@ export async function GET(request: NextRequest) {
       }
 
       if (!await isAccountActive(serviceClient,link.user_id)) continue
+      const { data: currentLink, error: linkError } = await serviceClient.from('line_links')
+        .select('id').eq('user_id', link.user_id).eq('line_source_id', link.line_source_id).maybeSingle()
+      if (linkError) throw linkError
+      if (!currentLink) continue
       await sendPushMessage(link.line_source_id, message)
       sentCount++
-    } catch (err) {
-      const msg = err instanceof Error ? err.message : String(err)
-      errors.push(`${link.line_source_id}: ${msg}`)
-      console.error(`Failed to send LINE reminder to ${link.line_source_id}:`, err)
+    } catch {
+      failedCount++
+      console.error('[line-reminder] send failed')
     }
   }
 
@@ -187,6 +188,6 @@ export async function GET(request: NextRequest) {
     sent: sentCount,
     total: lineLinks.length,
     date: tomorrowStr,
-    ...(errors.length > 0 ? { errors } : {}),
+    failed: failedCount,
   })
 }

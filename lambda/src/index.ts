@@ -1,4 +1,4 @@
-import { S3Client, GetObjectCommand } from '@aws-sdk/client-s3'
+import { S3Client, GetObjectCommand, DeleteObjectCommand } from '@aws-sdk/client-s3'
 import { createClient } from '@supabase/supabase-js'
 import { sendReadyEmail, dispatchConfirmedImport, ImportFollowupError, escapeHtml } from './import-followup'
 import { createSourceEvents, type CalendarImport } from '../../shared/calendar-import'
@@ -6,7 +6,7 @@ import { isAccountActive } from '../../shared/account-lifecycle'
 import { getOwnedCalendars, GoogleAccessError } from '../../shared/google-calendars'
 import { jobErrorMessage, parseJobErrorCode, type JobErrorCode } from '../../shared/job-errors'
 import { isOwnedJobObjectKey } from '../../shared/job-object-key'
-import { createHash, randomUUID } from 'crypto'
+import { createHash, randomInt, randomUUID } from 'crypto'
 import { Resend } from 'resend'
 import type { LambdaPayload, CalendarEvent } from './types'
 import { createPdfParser } from './parsers/factory'
@@ -94,7 +94,7 @@ async function issueLineLinkCode(userId: string): Promise<string | null> {
       .delete()
       .eq('user_id', userId)
 
-    const code = String(Math.floor(100000 + Math.random() * 900000))
+    const code = String(randomInt(100000, 1000000))
     const expiresAt = new Date(Date.now() + 24 * 60 * 60 * 1000).toISOString() // 24時間後
 
     const { data, error } = await supabase
@@ -280,6 +280,26 @@ async function runImportFollowup(review: CalendarImport, title: string | null): 
   return dispatchRegistration(review)
 }
 
+async function removeUploadedSource(userId: string, objectKey: string): Promise<void> {
+  if (!isOwnedJobObjectKey(userId, objectKey, 'pdf')) return
+  try {
+    await r2.send(new DeleteObjectCommand({
+      Bucket: process.env.R2_BUCKET_NAME!,
+      Key: objectKey,
+    }), { abortSignal: AbortSignal.timeout(5000) })
+  } catch {
+    console.warn('[upload-cleanup] could not remove source')
+  }
+}
+
+async function getGoogleRefreshToken(userId: string): Promise<string> {
+  const { data, error } = await supabase.rpc('read_google_tokens', { p_user_id: userId })
+  if (error) throw new CalendarIntegrationError('GOOGLE_API_TEMPORARY', 'Google credentials are temporarily unavailable')
+  const refreshToken = data?.[0]?.refresh_token
+  if (!refreshToken) throw new CalendarIntegrationError('GOOGLE_REAUTH_REQUIRED', 'Google reauthentication required')
+  return refreshToken
+}
+
 async function registerImport(event: LambdaPayload, context?: { getRemainingTimeInMillis(): number }): Promise<void> {
   const token = randomUUID()
   const { data, error: claimError } = await supabase.rpc('claim_calendar_import', { p_job_id: event.jobId, p_user_id: event.userId, p_token: token })
@@ -289,9 +309,7 @@ async function registerImport(event: LambdaPayload, context?: { getRemainingTime
   try {
     const { data: job, error: jobError } = await supabase.from('jobs').select('id,pdf_hash,parser_mode').eq('id', event.jobId).eq('user_id', event.userId).single()
     if (jobError || !job) throw new Error('Job not found')
-    const { data: integration } = await supabase.from('user_integrations').select('google_refresh_token_enc').eq('user_id', event.userId).single()
-    if (!integration?.google_refresh_token_enc) throw new CalendarIntegrationError('GOOGLE_REAUTH_REQUIRED', 'Google reauthentication required')
-    const accessToken = await refreshAccessToken(integration.google_refresh_token_enc)
+    const accessToken = await refreshAccessToken(await getGoogleRefreshToken(event.userId))
     if (review.registration_mode === 'auto') {
       if (review.confirmed.calendarId !== 'primary') throw new JobFailure('CALENDAR_NOT_FOUND', 'Registration destination is not primary')
     } else {
@@ -346,15 +364,17 @@ async function registerImport(event: LambdaPayload, context?: { getRemainingTime
 }
 
 export const handler = async (event: LambdaPayload, context?: { getRemainingTimeInMillis(): number }): Promise<unknown> => {
-  if (event.action === 'health') return { protocol: 'calendar-review-v1', revision: 5, readyEmailConfigured: !!process.env.RESEND_API_KEY, testSender: /@resend\.dev/i.test(process.env.APP_FROM_EMAIL ?? '') }
+  if (event.action === 'health') return { protocol: 'calendar-review-v1', revision: 6, readyEmailConfigured: !!process.env.RESEND_API_KEY, testSender: /@resend\.dev/i.test(process.env.APP_FROM_EMAIL ?? '') }
   if (!await isAccountActive(supabase,event.userId)) return
   if (event.action === 'register') return registerImport(event, context)
   if (event.action === 'analyze') {
     const { data: review } = await supabase.from('calendar_imports').select('*').eq('job_id',event.jobId).single()
     const { data: job } = await supabase.from('jobs').select('user_id,r2_object_key,pdf_title').eq('id',event.jobId).single()
     if (!review || review.user_id !== event.userId || job?.user_id !== event.userId || job.r2_object_key !== event.r2ObjectKey) return
-    if (review.state === 'ready') return runImportFollowup(review as CalendarImport,job.pdf_title)
-    if (review.state === 'registering' && review.registration_mode === 'auto') return runImportFollowup(review as CalendarImport,job.pdf_title)
+    if (review.state === 'ready' || (review.state === 'registering' && review.registration_mode === 'auto')) {
+      await removeUploadedSource(event.userId, job.r2_object_key)
+      return runImportFollowup(review as CalendarImport, job.pdf_title)
+    }
     if (review.state !== 'analyzing') return
   }
   const {
@@ -511,26 +531,12 @@ export const handler = async (event: LambdaPayload, context?: { getRemainingTime
       if (error) throw error
       const { data: prepared, error: preparedError } = await supabase.from('calendar_imports').select('*').eq('job_id',jobId).eq('user_id',userId).single()
       if (preparedError) throw new ImportFollowupError('PREPARED_IMPORT_LOAD_FAILED')
+      if (prepared.state === 'ready' || prepared.state === 'registering') await removeUploadedSource(userId, r2ObjectKey)
       await runImportFollowup(prepared as CalendarImport,pdfTitle ?? null)
       return // Review mode never writes events until confirmation; auto dispatches a fresh worker.
     }
 
-    // ── 5. Supabase からリフレッシュトークンを取得 ────────────────
-    const { data: integration, error: tokenError } = await supabase
-      .from('user_integrations')
-      .select('google_refresh_token_enc')
-      .eq('user_id', userId)
-      .single()
-
-    if (tokenError || !integration?.google_refresh_token_enc) {
-      if (tokenError && tokenError.code !== 'PGRST116') throw tokenError
-      throw new JobFailure('GOOGLE_REAUTH_REQUIRED', 'No Google refresh token')
-    }
-
-    // ── 6. アクセストークンを更新 ─────────────────────────────────
-    const accessToken = await refreshAccessToken(
-      integration.google_refresh_token_enc,
-    )
+    const accessToken = await refreshAccessToken(await getGoogleRefreshToken(userId))
 
     // ── 7. Google Calendar にバッチ登録（冪等） ───────────────────
     const { inserted, skipped } = await batchInsertGarbageEvents(
@@ -543,7 +549,7 @@ export const handler = async (event: LambdaPayload, context?: { getRemainingTime
     console.info('[handler] calendar insert result:', { inserted, skipped })
 
     // ── 8. ジョブを completed に更新（判定されたカレンダー種別も保存）──
-    await supabase.from('jobs').update({
+    const { error: completionError } = await supabase.from('jobs').update({
       status: 'completed',
       pdf_hash: pdfHash,
       pdf_title: pdfTitle,
@@ -555,6 +561,8 @@ export const handler = async (event: LambdaPayload, context?: { getRemainingTime
       },
     }).eq('id', jobId).eq('user_id', userId)
 
+    if (completionError) throw completionError
+    await removeUploadedSource(userId, r2ObjectKey)
     console.info('[handler] done', jobId)
 
     // ── 9. 完了通知メール送信（失敗してもジョブは成功扱い）──────
@@ -586,13 +594,14 @@ export const handler = async (event: LambdaPayload, context?: { getRemainingTime
       if (!failed) return
     }
     // ジョブを error に更新
-    await supabase.from('jobs').update({
+    const { error: failureUpdateError } = await supabase.from('jobs').update({
       status: 'error',
       error_message: message,
       result_data: {
         error_code: errorCode,
       },
     }).eq('id', jobId).eq('user_id', userId)
+    if (!failureUpdateError) await removeUploadedSource(userId, r2ObjectKey)
 
     // エラー通知メール送信（失敗しても無視）
     try {

@@ -84,9 +84,10 @@ export async function runAccountDeletion(row: AccountDeletion, token: string, bu
       await advance('google')
     }
     if (stage === 'google' && Date.now() < deadline-12000) {
-      const { data, error } = await db.from('user_integrations').select('google_refresh_token_enc,google_access_token_enc').eq('user_id',row.user_id).maybeSingle()
+      const { data: rows, error } = await db.rpc('read_google_tokens', { p_user_id: row.user_id })
       if (error) throw new DeletionError('GOOGLE_UNLINK_FAILED')
-      const googleToken = data?.google_refresh_token_enc ?? data?.google_access_token_enc
+      const data = rows?.[0]
+      const googleToken = data?.refresh_token ?? data?.access_token
       if (googleToken) {
         const response = await fetch('https://oauth2.googleapis.com/revoke', { method:'POST', headers:{'Content-Type':'application/x-www-form-urlencoded'}, body:new URLSearchParams({token:googleToken}), signal:AbortSignal.timeout(10000) })
         // An already invalid token is already disconnected. Other errors are retried.
