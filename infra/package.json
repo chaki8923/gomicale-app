@@ -13,12 +13,12 @@
   "license": "ISC",
   "description": "",
   "dependencies": {
-    "aws-cdk-lib": "^2.239.0",
+    "aws-cdk-lib": "^2.278.0",
     "constructs": "^10.5.1"
   },
   "devDependencies": {
     "@types/node": "^25.3.0",
-    "aws-cdk": "^2.1106.1",
+    "aws-cdk": "^2.1149.0",
     "typescript": "^5.9.3"
   }
 }

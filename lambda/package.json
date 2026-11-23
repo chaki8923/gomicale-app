@@ -3,22 +3,22 @@
   "version": "1.0.0",
   "private": true,
   "scripts": {
-    "build": "esbuild src/index.ts --bundle --platform=node --target=node20 --outfile=dist/index.js --external:@aws-sdk/*",
+    "build": "esbuild src/index.ts --bundle --platform=node --target=node20 --outfile=dist/index.js",
     "build:zip": "npm run build && cd dist && zip -r ../function.zip index.js"
   },
   "dependencies": {
-    "@aws-sdk/client-s3": "^3.0.0",
-    "@google-cloud/local-auth": "^3.0.0",
+    "@aws-sdk/client-s3": "^3.1175.0",
     "@google/generative-ai": "^0.21.0",
     "@supabase/supabase-js": "^2.0.0",
-    "googleapis": "^144.0.0",
-    "pdf-parse": "^1.1.1",
-    "resend": "^6.9.2"
+    "googleapis": "178.0.0",
+    "resend": "^6.39.0"
   },
   "devDependencies": {
     "@types/node": "^20.0.0",
-    "@types/pdf-parse": "^1.1.4",
-    "esbuild": "^0.24.0",
+    "esbuild": "^0.28.2",
     "typescript": "^5.0.0"
+  },
+  "overrides": {
+    "gaxios": "^7.3.1"
   }
 }

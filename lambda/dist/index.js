@@ -680870,6 +680870,16 @@ function jobErrorMessage(code, locale) {
   return messages[key][locale === "en" ? 1 : 0];
 }
 
+// ../shared/job-object-key.ts
+var uploadName = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}\.(?:pdf|jpe?g|png|webp)$/;
+var manualName = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}\.json$/;
+function isOwnedJobObjectKey(userId, key, inputMode) {
+  if (typeof key !== "string") return false;
+  const [prefix, owner, name, extra] = key.split("/");
+  if (owner !== userId || !name || extra !== void 0) return false;
+  return inputMode === "pdf" && prefix === "uploads" && uploadName.test(name) || inputMode === "manual" && prefix === "manual" && manualName.test(name);
+}
+
 // src/index.ts
 var import_crypto6 = require("crypto");
 
@@ -682661,7 +682671,7 @@ async function isLineLinked(userId) {
 async function issueLineLinkCode(userId) {
   try {
     await supabase.from("line_link_codes").delete().eq("user_id", userId);
-    const code = String(Math.floor(1e5 + Math.random() * 9e5));
+    const code = String((0, import_crypto6.randomInt)(1e5, 1e6));
     const expiresAt = new Date(Date.now() + 24 * 60 * 60 * 1e3).toISOString();
     const { data, error } = await supabase.from("line_link_codes").insert({ user_id: userId, code, expires_at: expiresAt }).select("code").single();
     if (error || !data) {
@@ -682823,6 +682833,24 @@ async function runImportFollowup(review, title) {
   if (review.registration_mode !== "auto") return sendReadyEmail(supabase, review, title, APP_URL);
   return dispatchRegistration(review);
 }
+async function removeUploadedSource(userId, objectKey) {
+  if (!isOwnedJobObjectKey(userId, objectKey, "pdf")) return;
+  try {
+    await r2.send(new import_client_s3.DeleteObjectCommand({
+      Bucket: process.env.R2_BUCKET_NAME,
+      Key: objectKey
+    }), { abortSignal: AbortSignal.timeout(5e3) });
+  } catch {
+    console.warn("[upload-cleanup] could not remove source");
+  }
+}
+async function getGoogleRefreshToken(userId) {
+  const { data, error } = await supabase.rpc("read_google_tokens", { p_user_id: userId });
+  if (error) throw new CalendarIntegrationError("GOOGLE_API_TEMPORARY", "Google credentials are temporarily unavailable");
+  const refreshToken = data?.[0]?.refresh_token;
+  if (!refreshToken) throw new CalendarIntegrationError("GOOGLE_REAUTH_REQUIRED", "Google reauthentication required");
+  return refreshToken;
+}
 async function registerImport(event, context) {
   const token = (0, import_crypto6.randomUUID)();
   const { data, error: claimError } = await supabase.rpc("claim_calendar_import", { p_job_id: event.jobId, p_user_id: event.userId, p_token: token });
@@ -682832,9 +682860,7 @@ async function registerImport(event, context) {
   try {
     const { data: job, error: jobError } = await supabase.from("jobs").select("id,pdf_hash,parser_mode").eq("id", event.jobId).eq("user_id", event.userId).single();
     if (jobError || !job) throw new Error("Job not found");
-    const { data: integration } = await supabase.from("user_integrations").select("google_refresh_token_enc").eq("user_id", event.userId).single();
-    if (!integration?.google_refresh_token_enc) throw new CalendarIntegrationError("GOOGLE_REAUTH_REQUIRED", "Google reauthentication required");
-    const accessToken = await refreshAccessToken(integration.google_refresh_token_enc);
+    const accessToken = await refreshAccessToken(await getGoogleRefreshToken(event.userId));
     if (review.registration_mode === "auto") {
       if (review.confirmed.calendarId !== "primary") throw new JobFailure("CALENDAR_NOT_FOUND", "Registration destination is not primary");
     } else {
@@ -682894,15 +682920,17 @@ async function registerImport(event, context) {
   }
 }
 var handler = async (event, context) => {
-  if (event.action === "health") return { protocol: "calendar-review-v1", revision: 5, readyEmailConfigured: !!process.env.RESEND_API_KEY, testSender: /@resend\.dev/i.test(process.env.APP_FROM_EMAIL ?? "") };
+  if (event.action === "health") return { protocol: "calendar-review-v1", revision: 6, readyEmailConfigured: !!process.env.RESEND_API_KEY, testSender: /@resend\.dev/i.test(process.env.APP_FROM_EMAIL ?? "") };
   if (!await isAccountActive(supabase, event.userId)) return;
   if (event.action === "register") return registerImport(event, context);
   if (event.action === "analyze") {
     const { data: review } = await supabase.from("calendar_imports").select("*").eq("job_id", event.jobId).single();
     const { data: job } = await supabase.from("jobs").select("user_id,r2_object_key,pdf_title").eq("id", event.jobId).single();
     if (!review || review.user_id !== event.userId || job?.user_id !== event.userId || job.r2_object_key !== event.r2ObjectKey) return;
-    if (review.state === "ready") return runImportFollowup(review, job.pdf_title);
-    if (review.state === "registering" && review.registration_mode === "auto") return runImportFollowup(review, job.pdf_title);
+    if (review.state === "ready" || review.state === "registering" && review.registration_mode === "auto") {
+      await removeUploadedSource(event.userId, job.r2_object_key);
+      return runImportFollowup(review, job.pdf_title);
+    }
     if (review.state !== "analyzing") return;
   }
   const {
@@ -682917,9 +682945,12 @@ var handler = async (event, context) => {
     fiscalYearStart,
     fiscalYearEnd
   } = event;
-  console.info("[handler] start", { jobId, userId, r2ObjectKey, language, eventTime, timezone, inputMode });
   let resolvedParserMode = "garbage";
   try {
+    if (!isOwnedJobObjectKey(userId, r2ObjectKey, inputMode)) {
+      throw new JobFailure("UPLOAD_FAILED", "Job object key is invalid");
+    }
+    console.info("[handler] start", { jobId, userId, r2ObjectKey, language, eventTime, timezone, inputMode });
     let events;
     let pdfTitle;
     let pdfHash;
@@ -683026,17 +683057,11 @@ var handler = async (event, context) => {
       if (error) throw error;
       const { data: prepared, error: preparedError } = await supabase.from("calendar_imports").select("*").eq("job_id", jobId).eq("user_id", userId).single();
       if (preparedError) throw new ImportFollowupError("PREPARED_IMPORT_LOAD_FAILED");
+      if (prepared.state === "ready" || prepared.state === "registering") await removeUploadedSource(userId, r2ObjectKey);
       await runImportFollowup(prepared, pdfTitle ?? null);
       return;
     }
-    const { data: integration, error: tokenError } = await supabase.from("user_integrations").select("google_refresh_token_enc").eq("user_id", userId).single();
-    if (tokenError || !integration?.google_refresh_token_enc) {
-      if (tokenError && tokenError.code !== "PGRST116") throw tokenError;
-      throw new JobFailure("GOOGLE_REAUTH_REQUIRED", "No Google refresh token");
-    }
-    const accessToken = await refreshAccessToken(
-      integration.google_refresh_token_enc
-    );
+    const accessToken = await refreshAccessToken(await getGoogleRefreshToken(userId));
     const { inserted, skipped } = await batchInsertGarbageEvents(
       accessToken,
       events,
@@ -683045,7 +683070,7 @@ var handler = async (event, context) => {
       timezone
     );
     console.info("[handler] calendar insert result:", { inserted, skipped });
-    await supabase.from("jobs").update({
+    const { error: completionError } = await supabase.from("jobs").update({
       status: "completed",
       pdf_hash: pdfHash,
       pdf_title: pdfTitle,
@@ -683055,7 +683080,9 @@ var handler = async (event, context) => {
         skipped_count: skipped,
         pdf_hash: pdfHash
       }
-    }).eq("id", jobId);
+    }).eq("id", jobId).eq("user_id", userId);
+    if (completionError) throw completionError;
+    await removeUploadedSource(userId, r2ObjectKey);
     console.info("[handler] done", jobId);
     try {
       const { data: { user: authUser } } = await supabase.auth.admin.getUserById(userId);
@@ -683081,13 +683108,14 @@ var handler = async (event, context) => {
       const { data: failed } = await supabase.from("calendar_imports").update({ state: "error", error: errorCode }).eq("job_id", jobId).eq("user_id", userId).eq("state", "analyzing").select("job_id").maybeSingle();
       if (!failed) return;
     }
-    await supabase.from("jobs").update({
+    const { error: failureUpdateError } = await supabase.from("jobs").update({
       status: "error",
       error_message: message,
       result_data: {
         error_code: errorCode
       }
-    }).eq("id", jobId);
+    }).eq("id", jobId).eq("user_id", userId);
+    if (!failureUpdateError) await removeUploadedSource(userId, r2ObjectKey);
     try {
       const { data: { user: authUser } } = await supabase.auth.admin.getUserById(userId);
       if (authUser?.email && await isAccountActive(supabase, userId)) {

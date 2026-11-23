@@ -364,7 +364,7 @@ async function registerImport(event: LambdaPayload, context?: { getRemainingTime
 }
 
 export const handler = async (event: LambdaPayload, context?: { getRemainingTimeInMillis(): number }): Promise<unknown> => {
-  if (event.action === 'health') return { protocol: 'calendar-review-v1', revision: 6, readyEmailConfigured: !!process.env.RESEND_API_KEY, testSender: /@resend\.dev/i.test(process.env.APP_FROM_EMAIL ?? '') }
+  if (event.action === 'health') return { protocol: 'calendar-review-v1', revision: 7, readyEmailConfigured: !!process.env.RESEND_API_KEY, testSender: /@resend\.dev/i.test(process.env.APP_FROM_EMAIL ?? '') }
   if (!await isAccountActive(supabase,event.userId)) return
   if (event.action === 'register') return registerImport(event, context)
   if (event.action === 'analyze') {
