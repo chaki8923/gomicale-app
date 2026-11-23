@@ -5,6 +5,7 @@ import { createSourceEvents, type CalendarImport } from '../../shared/calendar-i
 import { isAccountActive } from '../../shared/account-lifecycle'
 import { getOwnedCalendars, GoogleAccessError } from '../../shared/google-calendars'
 import { jobErrorMessage, parseJobErrorCode, type JobErrorCode } from '../../shared/job-errors'
+import { isOwnedJobObjectKey } from '../../shared/job-object-key'
 import { createHash, randomUUID } from 'crypto'
 import { Resend } from 'resend'
 import type { LambdaPayload, CalendarEvent } from './types'
@@ -368,12 +369,15 @@ export const handler = async (event: LambdaPayload, context?: { getRemainingTime
     fiscalYearStart,
     fiscalYearEnd,
   } = event
-  console.info('[handler] start', { jobId, userId, r2ObjectKey, language, eventTime, timezone, inputMode })
-
   // 判定されたカレンダー種別（後で DB に保存）
   let resolvedParserMode: 'garbage' | 'general' = 'garbage'
 
   try {
+    if (!isOwnedJobObjectKey(userId, r2ObjectKey, inputMode)) {
+      throw new JobFailure('UPLOAD_FAILED', 'Job object key is invalid')
+    }
+    console.info('[handler] start', { jobId, userId, r2ObjectKey, language, eventTime, timezone, inputMode })
+
     let events: CalendarEvent[]
     let pdfTitle: string | undefined
     let pdfHash: string
@@ -549,7 +553,7 @@ export const handler = async (event: LambdaPayload, context?: { getRemainingTime
         skipped_count: skipped,
         pdf_hash: pdfHash,
       },
-    }).eq('id', jobId)
+    }).eq('id', jobId).eq('user_id', userId)
 
     console.info('[handler] done', jobId)
 
@@ -588,7 +592,7 @@ export const handler = async (event: LambdaPayload, context?: { getRemainingTime
       result_data: {
         error_code: errorCode,
       },
-    }).eq('id', jobId)
+    }).eq('id', jobId).eq('user_id', userId)
 
     // エラー通知メール送信（失敗しても無視）
     try {

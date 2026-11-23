@@ -37,9 +37,12 @@ class Query {
   single() { return this.run(true) } maybeSingle() { return this.run(true) }
   then(yes,no) { return this.run().then(yes,no) }
 }
+const uploadKey = 'uploads/alice/00000000-0000-4000-8000-000000000002.png'
+const manualKey = 'manual/alice/00000000-0000-4000-8000-000000000003.json'
+
 function setup() {
   const review={registration_mode:'review',job_id:'00000000-0000-4000-8000-000000000001',user_id:'alice',state:'ready',revision:0,source_events:source(),draft:draft(),confirmed:null,language:'ja',lease_token:null,lease_until:null,error:null,registered_count:0,updated_at:new Date().toISOString()}
-  fixture={tick:Date.now(),tables:{calendar_imports:[review],jobs:[{id:review.job_id,user_id:'alice',status:'awaiting_confirmation',r2_object_key:'sample.png',pdf_hash:'hash',parser_mode:'garbage'}],user_integrations:[{user_id:'alice',google_refresh_token_enc:'refresh',selected_calendar_id:null,line_user_id:'linked'}],parsed_pdfs:[]},user:{id:'alice'},invocations:[],writes:[],emails:[],emailRequests:[],emailKeys:new Map(),dispatches:[],parseCalls:0,tokenCalls:0,owner:true,fail:false}
+  fixture={tick:Date.now(),tables:{calendar_imports:[review],jobs:[{id:review.job_id,user_id:'alice',status:'awaiting_confirmation',r2_object_key:uploadKey,pdf_hash:'hash',parser_mode:'garbage'}],user_integrations:[{user_id:'alice',google_refresh_token_enc:'refresh',selected_calendar_id:null,line_user_id:'linked'}],parsed_pdfs:[]},user:{id:'alice'},invocations:[],writes:[],emails:[],emailRequests:[],emailKeys:new Map(),dispatches:[],objectReads:0,parseCalls:0,tokenCalls:0,owner:true,fail:false}
   fixture.db={from:table=>new Query(table),auth:{getUser:async()=>({data:{user:fixture.user}}),admin:{getUserById:async()=>({data:{user:{email:'test@example.test'}}})}}, rpc:async(name,args)=>{
     if(name==='account_is_active')return {data:!fixture.deleting,error:null}
     const r=fixture.tables.calendar_imports.find(r=>r.job_id===args.p_job_id)
@@ -73,7 +76,7 @@ Module._load=function(request,parent,...args) {
   if(request==='@aws-sdk/client-lambda')return {LambdaClient:class {async send(command){fixture.invocations.push(command.input);return {StatusCode:202}}},InvokeCommand:class {constructor(input){this.input=input}}}
   if(parent?.filename.endsWith('/lambda/src/index.ts')) {
     if(request==='@supabase/supabase-js')return {createClient:()=>fixture.db}
-    if(request==='@aws-sdk/client-s3')return {S3Client:class{async send(){return {Body:{transformToByteArray:async()=>new Uint8Array([1,2])},ContentType:'image/png'}}},GetObjectCommand:class{}}
+    if(request==='@aws-sdk/client-s3')return {S3Client:class{async send(){fixture.objectReads++;return {Body:{transformToByteArray:async()=>new Uint8Array([1,2])},ContentType:'image/png'}}},GetObjectCommand:class{}}
     if(request==='./parsers/factory')return {createPdfParser:()=>({parse:async()=>{fixture.parseCalls++;return {events:fixture.parsedEvents ?? source().map(({date,title})=>({date,title})),typeColors:{Paper:'#46d6db'},parserMode:'garbage'}}})}
     if(request==='./parsers/gemini')return {parseManualGarbageInstruction:async()=>({events:fixture.parsedEvents ?? source()})}
     if(request==='./calendar/client')return {...calendar,refreshAccessToken:async()=>{fixture.tokenCalls++;return 'access'},batchInsertGarbageEvents:async(...args)=>{fixture.writes.push(args);if(fixture.pause){fixture.pause=false;await args[7].checkpoint(1);throw new calendar.ImportTimeBudgetError()}if(fixture.fail)throw new Error('Temporary failure');return {inserted:args[1].length,skipped:0}}}
@@ -111,7 +114,7 @@ test('deleting accounts cannot edit, confirm, run queued workers or send review 
   const r=setup();fixture.deleting=true
   assert.equal((await reviewRoute.PATCH(request({revision:0,draft:draft()},'PATCH'),context())).status,409)
   assert.equal((await importRoute.POST(request({revision:0}),context())).status,409)
-  await worker.handler({action:'analyze',jobId:r.job_id,userId:'alice',r2ObjectKey:'sample.png'})
+  await worker.handler({action:'analyze',jobId:r.job_id,userId:'alice',r2ObjectKey:uploadKey})
   await worker.handler({action:'register',jobId:r.job_id,userId:'alice'})
   await followup.sendReadyEmail(fixture.db,r,'Calendar','https://gomicale.jp')
   assert.equal(fixture.writes.length,0);assert.equal(fixture.parseCalls,0);assert.equal(fixture.emails.length,0)
@@ -164,11 +167,49 @@ test('double confirmation freezes one snapshot and enqueues once',async()=>{
 })
 test('review analysis stores an isolated draft, emails the review link, and makes zero Google writes or completion mails',async()=>{
   const r=setup();r.state='analyzing';fixture.tables.jobs[0].status='processing';fixture.tables.calendar_imports[0].draft.events=[]
-  await worker.handler({action:'analyze',jobId:r.job_id,userId:'alice',r2ObjectKey:'sample.png'})
+  await worker.handler({action:'analyze',jobId:r.job_id,userId:'alice',r2ObjectKey:uploadKey})
   assert.equal(r.state,'ready');assert.equal(fixture.tables.jobs[0].status,'awaiting_confirmation');assert.equal(r.source_events[0].sourceColor,'#46d6db')
   assert.equal(fixture.writes.length,0);assert.equal(fixture.tokenCalls,0);assert.equal(fixture.emails.length,1);assert.match(fixture.emails[0].subject,/解析が完了/);assert.match(fixture.emails[0].text,new RegExp('/ja/jobs/'+r.job_id+'/review'))
   assert.equal(fixture.tables.parsed_pdfs[0].extracted_json.events[0].included,undefined) // parser output is source data; no user edits are added
   assert.ok(fixture.tables.parsed_pdfs[0].pdf_hash.endsWith('_colors_v1'))
+})
+test('an out-of-scope object key is rejected before dispatch or storage access', async () => {
+  const review = setup()
+  const job = fixture.tables.jobs[0]
+  job.r2_object_key = uploadKey.replace('/alice/', '/another-account/')
+  job.status = 'pending'
+  fixture.tables.calendar_imports = []
+
+  const response = await startRoute.POST(request({ jobId: job.id }))
+  assert.equal(response.status, 400)
+  assert.equal((await response.json()).error, 'INVALID_JOB')
+  assert.equal(fixture.invocations.length, 0)
+  assert.equal(fixture.tables.calendar_imports.length, 0)
+
+  review.state = 'analyzing'
+  fixture.tables.calendar_imports.push(review)
+  await worker.handler({ action: 'analyze', jobId: job.id, userId: 'alice', r2ObjectKey: job.r2_object_key })
+  assert.equal(fixture.objectReads, 0)
+  assert.equal(fixture.parseCalls, 0)
+  assert.equal(review.error, 'UPLOAD_FAILED')
+})
+test('a valid manual analysis uses its own job key without reading R2', async () => {
+  const review = setup()
+  review.state = 'analyzing'
+  fixture.tables.jobs[0].r2_object_key = manualKey
+  await worker.handler({
+    action: 'analyze',
+    jobId: review.job_id,
+    userId: 'alice',
+    r2ObjectKey: manualKey,
+    inputMode: 'manual',
+    manualInstruction: 'Mondays',
+    fiscalYearStart: '2026-04-01',
+    fiscalYearEnd: '2027-03-31',
+  })
+  assert.equal(review.state, 'ready')
+  assert.equal(fixture.objectReads, 0)
+  assert.equal(fixture.tables.parsed_pdfs.length, 1)
 })
 test('registration failure stays failed; retry uses the frozen content and only success notifies',async()=>{
   const r=setup();r.state='registering';r.confirmed=draft();r.confirmed.events[1].included=false;fixture.fail=true
@@ -195,7 +236,9 @@ test('empty, invalid, and oversized analysis results show localized next steps',
     review.state = 'analyzing'
     fixture.parsedEvents = events
     const options = manual ? { inputMode: 'manual', manualInstruction: 'Mondays', fiscalYearStart: '2026-04-01', fiscalYearEnd: '2027-03-31' } : {}
-    await worker.handler({ action: 'analyze', jobId: review.job_id, userId: 'alice', r2ObjectKey: 'sample.png', language, ...options })
+    const objectKey = manual ? manualKey : uploadKey
+    fixture.tables.jobs[0].r2_object_key = objectKey
+    await worker.handler({ action: 'analyze', jobId: review.job_id, userId: 'alice', r2ObjectKey: objectKey, language, ...options })
     assert.equal(review.state, 'error')
     assert.equal(review.error, code)
     assert.equal(fixture.tables.jobs[0].result_data.error_code, code)
@@ -277,7 +320,7 @@ test('LINE and collection searches use edited confirmed events, excluding unchec
 })
 test('auto mode freezes primary-calendar contents and dispatches registration without review mail',async()=>{
  const r=setup();r.state='analyzing';r.registration_mode='auto'
- await worker.handler({action:'analyze',jobId:r.job_id,userId:'alice',r2ObjectKey:'sample.png'})
+ await worker.handler({action:'analyze',jobId:r.job_id,userId:'alice',r2ObjectKey:uploadKey})
  assert.equal(r.state,'registering');assert.equal(r.confirmed.calendarId,'primary');assert.equal(fixture.dispatches.length,1)
  assert.equal(fixture.emails.length,0);assert.equal(fixture.writes.length,0)
  fixture.owner=false // Calendar-list scope is intentionally unnecessary for own primary calendar.
@@ -286,7 +329,7 @@ test('auto mode freezes primary-calendar contents and dispatches registration wi
 })
 test('ready-email retries preserve the saved payload/key and do not repeat analysis or duplicate successful email',async()=>{
  const r=setup();r.state='analyzing';fixture.mailFail=true
- const event={action:'analyze',jobId:r.job_id,userId:'alice',r2ObjectKey:'sample.png'}
+ const event={action:'analyze',jobId:r.job_id,userId:'alice',r2ObjectKey:uploadKey}
  await assert.rejects(()=>worker.handler(event),/EMAIL_PROVIDER_REJECTED/)
  assert.equal(r.state,'ready');assert.equal(fixture.tables.jobs[0].status,'awaiting_confirmation');assert.equal(fixture.parseCalls,1)
  const first=clone(fixture.emailRequests[0]);fixture.mailFail=false
@@ -312,7 +355,7 @@ test('internal dispatch rejects missing, wrong and cross-job credentials; requir
 })
 test('a transient automatic dispatch failure retries without reparsing or changing frozen contents',async()=>{
  const r=setup();r.registration_mode='auto';r.state='analyzing';fixture.dispatchFailOnce=true
- const event={action:'analyze',jobId:r.job_id,userId:'alice',r2ObjectKey:'sample.png'}
+ const event={action:'analyze',jobId:r.job_id,userId:'alice',r2ObjectKey:uploadKey}
  await worker.handler(event)
  assert.equal(r.state,'registering');assert.equal(r.confirmed.calendarId,'primary');assert.equal(fixture.parseCalls,1);assert.equal(fixture.dispatches.length,2)
 })
@@ -327,7 +370,7 @@ test('server defaults old callers to review and validates explicit registration 
 })
 test('exhausted dispatch retries become an actionable error and preserve the frozen selection',async()=>{
  const r=setup();r.state='analyzing';r.registration_mode='auto';fixture.dispatchFail=true
- const event={action:'analyze',jobId:r.job_id,userId:'alice',r2ObjectKey:'sample.png'}
+ const event={action:'analyze',jobId:r.job_id,userId:'alice',r2ObjectKey:uploadKey}
  await assert.rejects(()=>worker.handler(event),/AUTO_DISPATCH_FAILED/);assert.equal(fixture.dispatches.length,3)
  assert.equal(r.state,'error');assert.equal(r.error,'AUTO_DISPATCH_FAILED');assert.equal(r.confirmed.calendarId,'primary')
  assert.equal(fixture.tables.jobs[0].status,'error');assert.equal(fixture.parseCalls,1);assert.equal(fixture.emails.length,1)

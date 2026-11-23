@@ -7,6 +7,7 @@ import { accessTokenHasCalendarScope } from '@/lib/google-calendar-access'
 import { validateSettings } from '../../shared/calendar-import'
 import { isAccountActive } from '../../shared/account-lifecycle'
 import { importRequestErrorCode, isImportValidationCode } from '../../shared/import-request-errors'
+import { isOwnedJobObjectKey } from '../../shared/job-object-key'
 
 export class ImportError extends Error {
   constructor(public code: string, public status = 400) { super(code) }
@@ -69,7 +70,17 @@ export async function invokeProcessor(payload: object) {
   const result = await client.send(new InvokeCommand({ FunctionName: process.env.LAMBDA_FUNCTION_NAME!, InvocationType: 'Event', Payload: Buffer.from(JSON.stringify(payload)) }))
   if (result.StatusCode !== 202) throw new ImportError('PROCESSOR_UNAVAILABLE', 503)
 }
-export async function startAnalysis(userId: string, job: { id: string; r2_object_key: string }, body: { language?: unknown; eventTime?: unknown; timezone?: unknown; registrationMode?: unknown }, extra: object = {}) {
+type ManualAnalysis = {
+  inputMode: 'manual'
+  manualInstruction: string
+  fiscalYearStart: string
+  fiscalYearEnd: string
+}
+
+export async function startAnalysis(userId: string, job: { id: string; r2_object_key: string }, body: { language?: unknown; eventTime?: unknown; timezone?: unknown; registrationMode?: unknown }, extra?: ManualAnalysis) {
+  if (!isOwnedJobObjectKey(userId, job.r2_object_key, extra?.inputMode ?? 'pdf')) {
+    throw new ImportError('INVALID_JOB')
+  }
   const db = getSupabaseServiceClient()
   const settings = validateSettings(body)
   const registrationMode = body.registrationMode ?? 'review'
