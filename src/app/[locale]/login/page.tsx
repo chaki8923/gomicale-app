@@ -19,7 +19,7 @@ function LoginContent() {
         <LanguageSwitcher />
       </div>
 
-      <div className="w-full max-w-md rounded-2xl bg-white p-8 shadow-lg">
+      <div className="relative w-full max-w-md rounded-2xl bg-white p-8 shadow-lg">
         <div className="mb-8 text-center">
           <h1 className="text-3xl font-bold text-gray-900">{t('title')}</h1>
           <p className="mt-2 text-sm text-gray-500">{t('subtitle')}</p>
@@ -41,7 +41,7 @@ function LoginContent() {
         </p>
       </div>
 
-      <footer className="mt-12 text-center text-xs text-teal-700/60">
+      <footer className="relative mt-12 text-center text-xs text-teal-700/60">
         <div className="flex flex-wrap justify-center gap-x-4 gap-y-2 px-4">
           <Link href="/blog" className="hover:text-teal-700 hover:underline">
             {tCommon('blog')}

@@ -146,7 +146,7 @@ export function DashboardClient({
       </header>
 
       <div className="flex">
-        <main className="min-w-0 flex-1 max-w-2xl mx-auto px-4 py-10 space-y-8">
+        <main className="relative min-w-0 flex-1 max-w-2xl mx-auto px-4 py-10 space-y-8">
 
           {/* カレンダー権限欠落バナー（ハードブロック） */}
           {calendarScopeMissing && (

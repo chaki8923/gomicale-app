@@ -7,6 +7,7 @@
   inset: var(--header-clearance) 0 0;
   /* Keep the particles below the landing carousel and existing dialogs. */
   z-index: 0;
+  overflow: hidden;
   pointer-events: none;
 }
 
@@ -28,7 +29,6 @@
 .particle {
   --width: calc(var(--size) * var(--size-factor, 1));
   --sway: clamp(calc(-1 * var(--sway-limit, 26px)), var(--drift), var(--sway-limit, 26px));
-  --fall-time: calc(var(--duration) * var(--duration-factor, 1));
 
   position: absolute;
   top: -2rem;
@@ -36,7 +36,7 @@
   width: var(--width);
   height: var(--width);
   margin-left: calc(var(--width) / -2);
-  animation: fall var(--fall-time) linear var(--delay) infinite;
+  animation: fall var(--duration) linear var(--delay) infinite;
 }
 
 .shape {
@@ -52,25 +52,52 @@
   animation: flutter calc(var(--duration) / 2) ease-in-out var(--delay) infinite;
 }
 
-.overlay[data-season='winter'] {
-  --size-factor: 0.52;
-  --duration-factor: 1.55;
+.snowfall {
+  --fall-opacity: 0.92;
+  --sway-limit: 18px;
+
+  position: absolute;
+  inset: 0;
 }
 
-.overlay[data-season='winter'] .shape {
-  border: 1px solid #a9c9d6;
+.snowflake {
   border-radius: 50%;
   background: #f8fdff;
-  clip-path: none;
-  animation: none;
+  box-shadow: 0 0 2px 1px rgb(67 113 140 / 34%);
+}
+
+.snowflake[data-crystal] {
+  --crystal-line: transparent 43%, #e6f6ff 43% 57%, transparent 57%;
+
+  border-radius: 0;
+  background: linear-gradient(90deg, var(--crystal-line)),
+    linear-gradient(30deg, var(--crystal-line)),
+    linear-gradient(150deg, var(--crystal-line));
+  box-shadow: none;
+  filter: drop-shadow(0 0 1px #6190a8);
+}
+
+.sleighTrack {
+  position: absolute;
+  top: clamp(0.75rem, 2dvh, 1.25rem);
+  left: 0;
+  width: clamp(9.5rem, 23vw, 17.5rem);
+  animation: cross-screen 10s linear 1s infinite both;
+}
+
+.sleigh {
+  display: block;
+  width: 100%;
+  height: auto;
+  animation: bob 1.8s ease-in-out infinite;
 }
 
 @keyframes fall {
   0% { transform: translate(0, 0); opacity: 0; }
-  12% { opacity: 0.72; }
+  12% { opacity: var(--fall-opacity, 0.72); }
   30% { transform: translate(var(--sway), calc(var(--fall-distance) * 0.3)); }
   65% { transform: translate(calc(var(--sway) * -0.5), calc(var(--fall-distance) * 0.65)); }
-  91% { opacity: 0.72; }
+  91% { opacity: var(--fall-opacity, 0.72); }
   100% { transform: translate(var(--sway), var(--fall-distance)); opacity: 0; }
 }
 
@@ -80,17 +107,29 @@
   69% { transform: rotate(-64deg) rotateY(212deg); }
 }
 
+@keyframes cross-screen {
+  0% { transform: translateX(calc(-100% - 1rem)); }
+  45%, 100% { transform: translateX(calc(100vw + 1rem)); }
+}
+
+@keyframes bob {
+  0%, 100% { transform: translateY(0) rotate(-2deg); }
+  50% { transform: translateY(-0.5rem) rotate(2deg); }
+}
+
 @media (max-width: 47.99rem) {
   .overlay {
     --size-factor: 0.7;
     --sway-limit: 3px;
   }
 
-  .overlay[data-season='winter'] {
-    --size-factor: 0.4;
+  .snowfall {
+    --size-factor: 0.8;
+    --sway-limit: 8px;
   }
 
-  .particle:nth-child(n + 4) {
+  .lane .particle:nth-child(n + 4),
+  .snowflake:nth-child(n + 25) {
     display: none;
   }
 }

@@ -71,6 +71,7 @@ export default async function DashboardPage({
 
   return (
     <>
+      <SeasonalAnimation />
       <DashboardClient
         isAdmin={isAdminUser(user, getAdminEmail())}
         initialInquiryId={inquiryPostId(resolvedSearchParams.inquiry)}
@@ -87,7 +88,6 @@ export default async function DashboardPage({
         successfulJobCount={completedCount}
         supportJobId={completedJobs?.[0]?.id}
       />
-      <SeasonalAnimation />
     </>
   )
 }

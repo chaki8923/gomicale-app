@@ -1,9 +1,10 @@
 import type { CSSProperties } from 'react'
 import styles from './SeasonalAnimation.module.css'
+import { SantaSleigh } from './SantaSleigh'
 
 const SEASON: 'autumn' | 'winter' = 'winter'
 
-const particles = {
+const leaves = {
   left: [
     { x: 24, drift: 18, size: 17, duration: 10, delay: -6.4, color: '#d8542d' },
     { x: 66, drift: -14, size: 13, duration: 12, delay: -1.8, color: '#b86a25' },
@@ -20,29 +21,72 @@ const particles = {
   ],
 }
 
+const snowflakes = Array.from({ length: 40 }, (_, index) => {
+  const x = (index * 37) % 97 + 1.5
+  const duration = 10 + (index * 7) % 11
+
+  return {
+    x,
+    drift: (index * 29) % 35 - 17,
+    size: x < 22 || x > 78 ? 8 + (index * 3) % 7 : 5 + (index * 3) % 4,
+    duration,
+    delay: -((index * 3.73) % duration),
+  }
+})
+
+function AutumnLeaves() {
+  return Object.entries(leaves).map(([side, lane]) => (
+    <div key={side} className={styles.lane} data-side={side}>
+      {lane.map(({ x, drift, size, duration, delay, color }) => (
+        <span
+          key={x}
+          className={styles.particle}
+          style={{
+            '--x': `${x}%`,
+            '--drift': `${drift}px`,
+            '--size': `${size}px`,
+            '--duration': `${duration}s`,
+            '--delay': `${delay}s`,
+            '--leaf-color': color,
+          } as CSSProperties}
+        >
+          <span className={styles.shape} />
+        </span>
+      ))}
+    </div>
+  ))
+}
+
+function Snowfall() {
+  return (
+    <div className={styles.snowfall}>
+      {snowflakes.map(({ x, drift, size, duration, delay }, index) => (
+        <span
+          key={x}
+          className={`${styles.particle} ${styles.snowflake}`}
+          data-crystal={size >= 11 && index % 2 === 0 ? '' : undefined}
+          style={{
+            '--x': `${x}%`,
+            '--drift': `${drift}px`,
+            '--size': `${size}px`,
+            '--duration': `${duration}s`,
+            '--delay': `${delay}s`,
+          } as CSSProperties}
+        />
+      ))}
+    </div>
+  )
+}
+
 export function SeasonalAnimation() {
+  const effects = {
+    autumn: <AutumnLeaves />,
+    winter: <><Snowfall /><SantaSleigh /></>,
+  }
+
   return (
     <div className={styles.overlay} data-season={SEASON} aria-hidden="true">
-      {Object.entries(particles).map(([side, lane]) => (
-        <div key={side} className={styles.lane} data-side={side}>
-          {lane.map(({ x, drift, size, duration, delay, color }) => (
-            <span
-              key={x}
-              className={styles.particle}
-              style={{
-                '--x': `${x}%`,
-                '--drift': `${drift}px`,
-                '--size': `${size}px`,
-                '--duration': `${duration}s`,
-                '--delay': `${delay}s`,
-                '--leaf-color': color,
-              } as CSSProperties}
-            >
-              <span className={styles.shape} />
-            </span>
-          ))}
-        </div>
-      ))}
+      {effects[SEASON]}
     </div>
   )
 }
