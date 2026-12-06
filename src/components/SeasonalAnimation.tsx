@@ -1,8 +1,7 @@
 import type { CSSProperties } from 'react'
 import styles from './SeasonalAnimation.module.css'
 
-// Change to 'winter' to switch the three pages to snowfall.
-const SEASON: 'autumn' | 'winter' = 'autumn'
+const SEASON: 'autumn' | 'winter' = 'winter'
 
 const particles = {
   left: [
