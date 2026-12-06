@@ -1,7 +1,8 @@
 'use client'
 
 import Image from 'next/image'
-import { useSyncExternalStore } from 'react'
+import { useTranslations } from 'next-intl'
+import { useEffect, useRef, useState, useSyncExternalStore } from 'react'
 import styles from './SeasonalAnimation.module.css'
 
 const HOUR_MS = 60 * 60 * 1000
@@ -41,23 +42,65 @@ function subscribe(onChange: () => void) {
   }
 }
 
-export function SantaSleigh() {
-  const showSleigh = useSyncExternalStore(subscribe, shouldShowSleigh, () => false)
-  if (!showSleigh) return null
+function SleighFlight() {
+  const t = useTranslations('common')
+  const buttonRef = useRef<HTMLButtonElement>(null)
+  const [canPoke, setCanPoke] = useState(false)
+  const [reaction, setReaction] = useState(0)
+
+  useEffect(() => {
+    const button = buttonRef.current
+    if (!button) return
+
+    const observer = new IntersectionObserver(([entry]) => {
+      setCanPoke(entry.intersectionRatio === 1)
+    }, { threshold: 1 })
+
+    observer.observe(button)
+    return () => observer.disconnect()
+  }, [])
 
   return (
-    <div className={styles.sleighOverlay} aria-hidden="true">
+    <div className={styles.sleighOverlay}>
       <div className={styles.sleighTrack}>
-        <Image
-          className={styles.sleigh}
-          src="/santa-sleigh.webp"
-          alt=""
-          width={720}
-          height={367}
-          unoptimized
-          loading="eager"
-        />
+        <div className={styles.sleighFigure}>
+          <Image
+            className={styles.sleigh}
+            src="/santa-sleigh.webp"
+            alt=""
+            width={720}
+            height={367}
+            unoptimized
+            loading="eager"
+          />
+          <Image
+            key={reaction}
+            className={reaction ? `${styles.angryHead} ${styles.angryHeadActive}` : styles.angryHead}
+            src="/santa-angry-face.webp"
+            alt=""
+            width={384}
+            height={352}
+            unoptimized
+            loading="eager"
+            onAnimationEnd={() => setReaction(current => current === reaction ? 0 : current)}
+          />
+          <button
+            ref={buttonRef}
+            className={styles.sleighButton}
+            type="button"
+            disabled={!canPoke}
+            aria-hidden={!canPoke}
+            aria-label={t('pokeSanta')}
+            onClick={() => setReaction(current => current + 1)}
+          />
+        </div>
       </div>
+      <span className="sr-only" role="status">{reaction > 0 ? t('santaAngry') : ''}</span>
     </div>
   )
+}
+
+export function SantaSleigh() {
+  const showSleigh = useSyncExternalStore(subscribe, shouldShowSleigh, () => false)
+  return showSleigh ? <SleighFlight /> : null
 }

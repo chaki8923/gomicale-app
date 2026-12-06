@@ -83,7 +83,7 @@
 }
 
 .sleighOverlay {
-  /* Keep the diagonal flight visible above cards and below controls such as dialogs. */
+  /* Keep the diagonal flight visible above cards and below dialogs. */
   z-index: 2;
 }
 
@@ -95,11 +95,64 @@
   animation: cross-screen 20s linear 1s infinite both;
 }
 
+.sleighFigure {
+  --head-x: 21%;
+  --head-y: 30%;
+  --head-width: 36%;
+
+  position: relative;
+  animation: bob 1.8s ease-in-out infinite;
+}
+
 .sleigh {
   display: block;
   width: 100%;
   height: auto;
-  animation: bob 1.8s ease-in-out infinite;
+}
+
+.sleighButton,
+.angryHead {
+  position: absolute;
+  top: var(--head-y);
+  left: var(--head-x);
+  translate: -50% -50%;
+}
+
+.sleighButton {
+  z-index: 1;
+  width: max(44px, var(--head-width));
+  height: max(44px, 60%);
+  border-radius: 50%;
+  background: transparent;
+  cursor: pointer;
+  pointer-events: auto;
+  touch-action: manipulation;
+}
+
+.sleighButton:disabled {
+  pointer-events: none;
+}
+
+.sleighButton:focus-visible {
+  outline: 2px solid #0f766e;
+  outline-offset: 3px;
+}
+
+.sleighTrack:has(.sleighButton:focus-visible),
+.sleighFigure:has(.sleighButton:focus-visible) {
+  animation-play-state: paused;
+}
+
+.angryHead {
+  width: var(--head-width);
+  max-width: none;
+  height: auto;
+  opacity: 0;
+  pointer-events: none;
+}
+
+.angryHeadActive {
+  animation: angry-pop 1s ease-out both;
 }
 
 @keyframes fall {
@@ -125,6 +178,12 @@
 @keyframes bob {
   0%, 100% { transform: translateY(0) rotate(-2deg); }
   50% { transform: translateY(-0.5rem) rotate(2deg); }
+}
+
+@keyframes angry-pop {
+  0%, 100% { transform: scale(0.95); opacity: 0; }
+  14% { transform: scale(2.08); opacity: 1; }
+  30%, 75% { transform: scale(2); opacity: 1; }
 }
 
 @media (max-width: 47.99rem) {
