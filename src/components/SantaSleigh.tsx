@@ -2,7 +2,7 @@
 
 import Image from 'next/image'
 import { useTranslations } from 'next-intl'
-import { useEffect, useRef, useState, useSyncExternalStore } from 'react'
+import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react'
 import styles from './SeasonalAnimation.module.css'
 
 const HOUR_MS = 60 * 60 * 1000
@@ -47,18 +47,62 @@ function SleighFlight() {
   const buttonRef = useRef<HTMLButtonElement>(null)
   const [canPoke, setCanPoke] = useState(false)
   const [reaction, setReaction] = useState(0)
+  const pokeSanta = useCallback(() => setReaction(current => current + 1), [])
 
   useEffect(() => {
     const button = buttonRef.current
     if (!button) return
 
+    let mouse: { x: number; y: number } | undefined
+    let wasHovered = false
+    let hoverTimer: number | undefined
+
+    function updateHover(isHovered: boolean) {
+      if (isHovered && !wasHovered) pokeSanta()
+      wasHovered = isHovered
+    }
+
+    function trackMouse(event: PointerEvent) {
+      if (event.pointerType !== 'mouse') return
+      mouse = { x: event.clientX, y: event.clientY }
+      updateHover(event.target === button)
+    }
+
+    function clearMouse(event: PointerEvent) {
+      if (event.pointerType !== 'mouse' || event.relatedTarget) return
+      mouse = undefined
+      updateHover(false)
+    }
+
     const observer = new IntersectionObserver(([entry]) => {
-      setCanPoke(entry.intersectionRatio === 1)
+      const isOnScreen = entry.intersectionRatio === 1
+      setCanPoke(isOnScreen)
+      window.clearInterval(hoverTimer)
+
+      if (!isOnScreen) {
+        updateHover(false)
+        return
+      }
+
+      // A moving CSS animation may cross a stationary mouse without a pointer event.
+      hoverTimer = window.setInterval(() => {
+        if (mouse && !button.disabled && !document.hidden) {
+          updateHover(document.elementFromPoint(mouse.x, mouse.y) === button)
+        }
+      }, 50)
     }, { threshold: 1 })
 
     observer.observe(button)
-    return () => observer.disconnect()
-  }, [])
+    window.addEventListener('pointermove', trackMouse, true)
+    window.addEventListener('pointerout', clearMouse, true)
+
+    return () => {
+      observer.disconnect()
+      window.clearInterval(hoverTimer)
+      window.removeEventListener('pointermove', trackMouse, true)
+      window.removeEventListener('pointerout', clearMouse, true)
+    }
+  }, [pokeSanta])
 
   return (
     <div className={styles.sleighOverlay}>
@@ -91,7 +135,7 @@ function SleighFlight() {
             disabled={!canPoke}
             aria-hidden={!canPoke}
             aria-label={t('pokeSanta')}
-            onClick={() => setReaction(current => current + 1)}
+            onClick={pokeSanta}
           />
         </div>
       </div>
