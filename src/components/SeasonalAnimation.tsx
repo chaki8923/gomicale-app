@@ -80,13 +80,17 @@ function Snowfall() {
 
 export function SeasonalAnimation() {
   const effects = {
-    autumn: <AutumnLeaves />,
-    winter: <><Snowfall /><SantaSleigh /></>,
+    autumn: { particles: <AutumnLeaves />, sleigh: null },
+    winter: { particles: <Snowfall />, sleigh: <SantaSleigh /> },
   }
+  const { particles, sleigh } = effects[SEASON]
 
   return (
-    <div className={styles.overlay} data-season={SEASON} aria-hidden="true">
-      {effects[SEASON]}
-    </div>
+    <>
+      <div className={styles.overlay} data-season={SEASON} aria-hidden="true">
+        {particles}
+      </div>
+      {sleigh}
+    </>
   )
 }

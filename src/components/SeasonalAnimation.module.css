@@ -1,14 +1,19 @@
-.overlay {
+.overlay,
+.sleighOverlay {
   --header-clearance: 6rem;
-  --lane-width: clamp(1rem, calc((100% - 44rem) / 2), 10rem);
-  --fall-distance: calc(100dvh - var(--header-clearance) + 2rem);
 
   position: fixed;
   inset: var(--header-clearance) 0 0;
-  /* Keep the particles below the landing carousel and existing dialogs. */
-  z-index: 0;
   overflow: hidden;
   pointer-events: none;
+}
+
+.overlay {
+  --lane-width: clamp(1rem, calc((100% - 44rem) / 2), 10rem);
+  --fall-distance: calc(100dvh - var(--header-clearance) + 2rem);
+
+  /* Keep the particles below the landing carousel and existing dialogs. */
+  z-index: 0;
 }
 
 .lane {
@@ -77,11 +82,16 @@
   filter: drop-shadow(0 0 1px #6190a8);
 }
 
+.sleighOverlay {
+  /* Keep the diagonal flight visible above cards and below controls such as dialogs. */
+  z-index: 2;
+}
+
 .sleighTrack {
   position: absolute;
-  top: clamp(0.75rem, 2dvh, 1.25rem);
+  top: 1rem;
   left: 0;
-  width: clamp(9.5rem, 23vw, 17.5rem);
+  width: clamp(4.75rem, 11.5vw, 8.75rem);
   animation: cross-screen 10s linear 1s infinite both;
 }
 
@@ -108,8 +118,8 @@
 }
 
 @keyframes cross-screen {
-  0% { transform: translateX(calc(-100% - 1rem)); }
-  45%, 100% { transform: translateX(calc(100vw + 1rem)); }
+  0% { transform: translate(calc(-100% - 1rem), calc(100dvh - var(--header-clearance) - 100% - 2rem)); }
+  90%, 100% { transform: translate(calc(100vw + 1rem), 0); }
 }
 
 @keyframes bob {
@@ -135,7 +145,8 @@
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .overlay {
+  .overlay,
+  .sleighOverlay {
     display: none;
   }
 }

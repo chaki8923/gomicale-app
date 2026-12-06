@@ -46,16 +46,18 @@ export function SantaSleigh() {
   if (!showSleigh) return null
 
   return (
-    <div className={styles.sleighTrack}>
-      <Image
-        className={styles.sleigh}
-        src="/santa-sleigh.webp"
-        alt=""
-        width={720}
-        height={367}
-        unoptimized
-        loading="eager"
-      />
+    <div className={styles.sleighOverlay} aria-hidden="true">
+      <div className={styles.sleighTrack}>
+        <Image
+          className={styles.sleigh}
+          src="/santa-sleigh.webp"
+          alt=""
+          width={720}
+          height={367}
+          unoptimized
+          loading="eager"
+        />
+      </div>
     </div>
   )
 }
